@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   computeBackoffSeconds,
   computeMetrics,
+  planCapacity,
+  planRetrySchedule,
   maxAttemptsAfterReplay,
   priorityToWeight,
   selectClaimable,
@@ -197,5 +199,84 @@ describe('computeMetrics', () => {
       avg_duration_ms: 0,
       throughput_per_minute: 0,
     });
+  });
+});
+
+describe('retry and capacity planner', () => {
+  const base = {
+    arrivalsPerMinute: 60,
+    runSeconds: 2,
+    failureRate: 0.1,
+    maxRuns: 3,
+    concurrency: 5,
+    leaseSeconds: 60,
+    pollMs: 1000,
+    batchSize: 5,
+  };
+
+  it('lists the waits the worker uses until the job is dead-lettered', () => {
+    const steps = planRetrySchedule(4, 5, 1);
+    expect(steps.map((s) => [s.failedRun, s.nextRun, s.waitMinSec, s.waitMaxSec])).toEqual([
+      [1, 2, 5, 6],
+      [2, 3, 10, 11],
+      [3, 4, 20, 21],
+      [4, null, 0, 0],
+    ]);
+    expect(steps.map((s) => s.elapsedMinSec)).toEqual([6, 17, 38, 39]);
+    expect(steps[3].elapsedMaxSec).toBe(42);
+  });
+
+  it('matches computeBackoffSeconds for every retry', () => {
+    planRetrySchedule(6, 3).forEach((step) => {
+      if (step.nextRun === null) return;
+      expect(step.waitMinSec).toBe(computeBackoffSeconds(3, step.failedRun, 0));
+      expect(step.waitMaxSec).toBe(computeBackoffSeconds(3, step.failedRun, 1));
+    });
+  });
+
+  it('dead-letters after the only run when a queue allows one run', () => {
+    expect(planRetrySchedule(1, 2, 4)).toEqual([
+      { failedRun: 1, nextRun: null, waitMinSec: 0, waitMaxSec: 0, elapsedMinSec: 4, elapsedMaxSec: 4 },
+    ]);
+  });
+
+  it('counts the extra runs that failures add', () => {
+    const plan = planCapacity(base);
+    expect(plan.expectedRunsPerJob).toBeCloseTo(1.11, 10);
+    expect(plan.deadLetterShare).toBeCloseTo(0.001, 10);
+    expect(plan.runsPerMinute).toBeCloseTo(66.6, 10);
+    expect(plan.busySlots).toBeCloseTo(2.22, 10);
+    expect(plan.utilization).toBeCloseTo(0.444, 10);
+    expect(plan.capacityFor80).toBe(3);
+    expect(plan.deadLettersPerHour).toBeCloseTo(3.6, 10);
+    expect(plan.pollStartsPerMinute).toBe(300);
+    expect(plan.warnings).toEqual([]);
+  });
+
+  it('handles no failures and failures on every run', () => {
+    expect(planCapacity({ ...base, failureRate: 0 }).expectedRunsPerJob).toBe(1);
+    expect(planCapacity({ ...base, failureRate: 0 }).deadLetterShare).toBe(0);
+    const always = planCapacity({ ...base, failureRate: 1 });
+    expect(always.expectedRunsPerJob).toBe(3);
+    expect(always.deadLetterShare).toBe(1);
+  });
+
+  it('keeps an exact 80% fit at that capacity', () => {
+    expect(planCapacity({ ...base, failureRate: 0, arrivalsPerMinute: 120 }).capacityFor80).toBe(5);
+  });
+
+  it('warns about overload, lease expiry, the slot limit and the poll rate', () => {
+    expect(planCapacity({ ...base, arrivalsPerMinute: 200 }).warnings[0]).toMatch(/grows without limit/);
+    expect(planCapacity({ ...base, arrivalsPerMinute: 120 }).warnings[0]).toMatch(/above 80%/);
+    expect(planCapacity({ ...base, runSeconds: 60 }).warnings.join(' ')).toMatch(/lease/);
+    expect(planCapacity({ ...base, runSeconds: 120, leaseSeconds: 600 }).warnings.join(' ')).toMatch(/at most 100 slots/);
+    expect(planCapacity({ ...base, arrivalsPerMinute: 400, runSeconds: 0.1 }).warnings.join(' ')).toMatch(/poll settings/);
+  });
+
+  it('rejects values the queue cannot hold', () => {
+    expect(() => planCapacity({ ...base, maxRuns: 0 })).toThrow('Runs per job must be a whole number from 1 to 20.');
+    expect(() => planCapacity({ ...base, concurrency: 2.5 })).toThrow(/Capacity/);
+    expect(() => planCapacity({ ...base, failureRate: 1.5 })).toThrow(/Failure rate/);
+    expect(() => planCapacity({ ...base, runSeconds: Number.NaN })).toThrow(/Run time/);
   });
 });

@@ -160,3 +160,135 @@ export function computeMetrics(
     throughput_per_minute: Math.round((recentlyCompleted / 10) * 10) / 10,
   };
 }
+
+export interface RetryStep {
+  /** The run that failed, counted from 1. */
+  failedRun: number;
+  /** The run that follows, or null when this failure moves the job to the dead letters. */
+  nextRun: number | null;
+  /** Wait before the next run; the worker adds 0 or 1 second of jitter. */
+  waitMinSec: number;
+  waitMaxSec: number;
+  /** Seconds from the first start until the next run starts (or the job is dead-lettered). */
+  elapsedMinSec: number;
+  elapsedMaxSec: number;
+}
+
+/**
+ * The retry timeline of a job that fails every run, with the same backoff as
+ * the worker. Each run is assumed to take `runSeconds` before it fails.
+ */
+export function planRetrySchedule(maxRuns: number, backoffBaseSec: number, runSeconds = 0): RetryStep[] {
+  const steps: RetryStep[] = [];
+  let elapsedMin = 0;
+  let elapsedMax = 0;
+  for (let run = 1; run <= maxRuns; run += 1) {
+    elapsedMin += runSeconds;
+    elapsedMax += runSeconds;
+    if (shouldDeadLetter(run, maxRuns)) {
+      steps.push({ failedRun: run, nextRun: null, waitMinSec: 0, waitMaxSec: 0, elapsedMinSec: elapsedMin, elapsedMaxSec: elapsedMax });
+      break;
+    }
+    const waitMin = computeBackoffSeconds(backoffBaseSec, run, 0);
+    const waitMax = computeBackoffSeconds(backoffBaseSec, run, 1);
+    elapsedMin += waitMin;
+    elapsedMax += waitMax;
+    steps.push({ failedRun: run, nextRun: run + 1, waitMinSec: waitMin, waitMaxSec: waitMax, elapsedMinSec: elapsedMin, elapsedMaxSec: elapsedMax });
+  }
+  return steps;
+}
+
+export interface CapacityInput {
+  arrivalsPerMinute: number;
+  runSeconds: number;
+  /** Chance that one run fails, from 0 to 1, assumed independent per run. */
+  failureRate: number;
+  maxRuns: number;
+  concurrency: number;
+  leaseSeconds: number;
+  /** Worker poll interval and the most jobs one poll reserves across all queues. */
+  pollMs: number;
+  batchSize: number;
+}
+
+export interface CapacityPlan {
+  expectedRunsPerJob: number;
+  deadLetterShare: number;
+  runsPerMinute: number;
+  deadLettersPerHour: number;
+  /** Average slots in use (arrival rate of runs times run length). */
+  busySlots: number;
+  utilization: number;
+  /** Smallest capacity that keeps average use at or under 80%. */
+  capacityFor80: number;
+  /** Most runs the worker can start per minute with its poll settings. */
+  pollStartsPerMinute: number;
+  warnings: string[];
+}
+
+export const CAPACITY_LIMITS = {
+  maxRuns: 20,
+  maxConcurrency: 100,
+  maxArrivalsPerMinute: 1_000_000,
+  maxRunSeconds: 86_400,
+};
+
+function checkNumber(value: number, field: string, min: number, max: number, whole = false): void {
+  if (!Number.isFinite(value) || value < min || value > max || (whole && !Number.isInteger(value))) {
+    throw new RangeError(`${field} must be ${whole ? 'a whole number' : 'a number'} from ${min} to ${max}.`);
+  }
+}
+
+/**
+ * Steady-state sizing for one queue. Averages only: bursts, slow starts and
+ * retries that bunch together need headroom above these numbers.
+ */
+export function planCapacity(input: CapacityInput): CapacityPlan {
+  checkNumber(input.arrivalsPerMinute, 'Jobs per minute', 0, CAPACITY_LIMITS.maxArrivalsPerMinute);
+  checkNumber(input.runSeconds, 'Run time', 0.001, CAPACITY_LIMITS.maxRunSeconds);
+  checkNumber(input.failureRate, 'Failure rate', 0, 1);
+  checkNumber(input.maxRuns, 'Runs per job', 1, CAPACITY_LIMITS.maxRuns, true);
+  checkNumber(input.concurrency, 'Capacity', 1, CAPACITY_LIMITS.maxConcurrency, true);
+  checkNumber(input.leaseSeconds, 'Lease', 1, CAPACITY_LIMITS.maxRunSeconds);
+  checkNumber(input.pollMs, 'Poll interval', 10, 3_600_000);
+  checkNumber(input.batchSize, 'Batch size', 1, 10_000, true);
+
+  const p = input.failureRate;
+  const runs = input.maxRuns;
+  const expectedRunsPerJob = p === 1 ? runs : (1 - Math.pow(p, runs)) / (1 - p);
+  const deadLetterShare = Math.pow(p, runs);
+  const runsPerMinute = input.arrivalsPerMinute * expectedRunsPerJob;
+  const busySlots = (runsPerMinute * input.runSeconds) / 60;
+  const utilization = busySlots / input.concurrency;
+  const capacityFor80 = Math.max(1, Math.ceil(busySlots / 0.8 - 1e-9));
+  const pollStartsPerMinute = (input.batchSize * 60_000) / input.pollMs;
+  const deadLettersPerHour = input.arrivalsPerMinute * 60 * deadLetterShare;
+
+  const warnings: string[] = [];
+  if (utilization >= 1) {
+    warnings.push('Runs arrive faster than this capacity can finish them, so the queue grows without limit.');
+  } else if (utilization > 0.8) {
+    warnings.push('Average use is above 80%, so short bursts will wait in the queue.');
+  }
+  if (capacityFor80 > CAPACITY_LIMITS.maxConcurrency) {
+    warnings.push(`One queue allows at most ${CAPACITY_LIMITS.maxConcurrency} slots. Split the work across queues or shorten the runs.`);
+  }
+  if (input.runSeconds >= input.leaseSeconds) {
+    warnings.push('Runs take as long as the lease or longer. A poll will take the job back while it runs and count a failed attempt.');
+  }
+  if (runsPerMinute > pollStartsPerMinute) {
+    warnings.push('The worker cannot start runs this fast with its poll settings. Raise the batch size or poll more often.');
+  }
+
+  return {
+    expectedRunsPerJob,
+    deadLetterShare,
+    runsPerMinute,
+    deadLettersPerHour,
+    busySlots,
+    utilization,
+    capacityFor80,
+    pollStartsPerMinute,
+    warnings,
+  };
+}

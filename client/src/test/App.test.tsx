@@ -468,6 +468,8 @@ describe('job tool tabs', () => {
     expect(screen.getByRole('tab', { name: /Webhooks/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: /Webhooks/ })).toHaveFocus();
     fireEvent.keyDown(screen.getByRole('tab', { name: /Webhooks/ }), { key: 'End' });
+    expect(screen.getByRole('tab', { name: 'Planner' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Planner' }), { key: 'ArrowLeft' });
     expect(screen.getByRole('tab', { name: 'Enqueue' })).toHaveAttribute('aria-selected', 'true');
   });
 });

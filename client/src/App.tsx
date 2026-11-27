@@ -13,10 +13,11 @@ import { EnqueueForm } from './components/EnqueueForm.js';
 import { DeadLetters } from './components/DeadLetters.js';
 import { WebhookPanel } from './components/WebhookPanel.js';
 import { JobInspector } from './components/JobInspector.js';
+import { Planner } from './components/Planner.js';
 import { formatCount } from './utils/pluralize.js';
 import './App.css';
 
-type PanelId = 'dead' | 'webhooks' | 'enqueue';
+type PanelId = 'dead' | 'webhooks' | 'enqueue' | 'planner';
 
 export const App: React.FC = () => {
   const [metrics, setMetrics] = useState<QueueMetrics | null>(null);
@@ -129,7 +130,11 @@ export const App: React.FC = () => {
     { id: 'dead', label: `Dead letters (${deadLetters.length})` },
     { id: 'webhooks', label: `Webhooks (${webhookSubs.length})` },
     { id: 'enqueue', label: 'Enqueue' },
+    { id: 'planner', label: 'Planner' },
   ];
+
+  // The planner works on the selected queue, or the first one when none is selected.
+  const plannerQueue = queues.find((q) => q.id === selectedQueueId) ?? queues[0];
 
   return (
     <div className="app-container">
@@ -193,7 +198,7 @@ export const App: React.FC = () => {
             />
           </section>
 
-          <section className="under-tabs" aria-label="Dead letters, webhooks and enqueue">
+          <section className="under-tabs" aria-label="Dead letters, webhooks, enqueue and planner">
             <div className="tabbar" role="tablist" aria-label="Job tools" onKeyDown={handleTabKeys}>
               {panels.map((p) => (
                 <button
@@ -227,6 +232,7 @@ export const App: React.FC = () => {
                 </>
               )}
               {panel === 'enqueue' && <EnqueueForm queues={queues} onJobEnqueued={loadData} ref={queueSelectRef} />}
+              {panel === 'planner' && <Planner key={plannerQueue?.id ?? 'none'} queue={plannerQueue} onApplied={loadData} />}
             </div>
           </section>
         </div>

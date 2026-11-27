@@ -21,3 +21,19 @@ export function shortId(id: string): string {
 export function secondsUntil(iso: string, nowMs: number): number {
   return Math.max(0, Math.ceil((new Date(iso).getTime() - nowMs) / 1000));
 }
+
+/** Seconds as "45 s", "3.5 min" or "2.1 h". */
+export function formatSeconds(sec: number): string {
+  if (sec < 90) return `${Math.round(sec * 10) / 10} s`;
+  if (sec < 5400) return `${(sec / 60).toFixed(1)} min`;
+  return `${(sec / 3600).toFixed(1)} h`;
+}
+
+/** A range such as "20 to 21 s", or a single value when both ends match. */
+export function formatSecondsRange(min: number, max: number): string {
+  if (min === max) return formatSeconds(min);
+  const low = formatSeconds(min);
+  const high = formatSeconds(max);
+  const unit = (text: string) => text.split(' ')[1];
+  return unit(low) === unit(high) ? `${low.split(' ')[0]} to ${high}` : `${low} to ${high}`;
+}

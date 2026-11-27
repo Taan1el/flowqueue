@@ -101,6 +101,13 @@ describe('accessibility', () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 
+  it('has no violations on the Planner tab', async () => {
+    const { user, container } = await renderLoaded();
+    await user.click(screen.getByRole('tab', { name: 'Planner' }));
+    await screen.findByRole('region', { name: 'Retry schedule' });
+    expect(await axe(container)).toHaveNoViolations();
+  });
+
   it('has no violations in the event log', async () => {
     await renderLoaded();
     const log = screen.getByRole('complementary');

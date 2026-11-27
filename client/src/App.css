@@ -629,6 +629,7 @@ textarea {
 .field select,
 .field input[type="text"],
 .field input[type="search"],
+.field input[type="number"],
 .field textarea {
   min-height: 44px;
   width: 100%;
@@ -1172,6 +1173,129 @@ textarea {
   font-size: 12px;
   color: var(--ink-2);
   border-top: 1px solid var(--rule);
+}
+
+/* Planner */
+.planner {
+  max-width: 900px;
+}
+
+.planner-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--step) 1.5rem;
+  margin-bottom: var(--step);
+}
+
+.planner-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  border-top: 1px solid var(--rule);
+  margin: var(--step) 0;
+}
+
+.planner-facts > div {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.planner-facts dt {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.planner-facts dd {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.25rem;
+}
+
+.meter {
+  display: block;
+  height: 4px;
+  margin-top: 0.4rem;
+  max-width: 180px;
+  background-color: var(--rule);
+}
+
+.meter-fill {
+  display: block;
+  height: 100%;
+  background-color: var(--accent);
+}
+
+.meter-fill.is-hot {
+  background-color: var(--warn);
+}
+
+.planner-warnings {
+  list-style: none;
+  margin-bottom: var(--step);
+}
+
+.planner-warnings li {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  font-size: 13px;
+  border-left: 3px solid var(--warn);
+  padding: 0.3rem 0 0.3rem 0.75rem;
+  margin-bottom: 0.4rem;
+}
+
+.planner-warnings svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+.planner-subheading {
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: 12px;
+  margin: var(--step) 0 0.5rem;
+}
+
+.planner-table tbody tr {
+  cursor: default;
+}
+
+.planner-table tbody tr:hover {
+  background-color: transparent;
+}
+
+.planner-table td {
+  height: 36px;
+}
+
+.planner-footnote {
+  margin-top: 0.5rem;
+}
+
+.planner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: var(--step) 0 0.5rem;
+}
+
+/* Long queue names wrap inside the button instead of widening the page. */
+.planner-actions .btn {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+  padding-block: 0.5rem;
+}
+
+@media (max-width: 640px) {
+  .planner-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 1180px) {

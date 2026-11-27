@@ -16,7 +16,7 @@ The demo runs entirely in your browser. A small in-page engine applies the same 
 
 ![Operator console with queue tabs on the left, the jobs table in the middle and the event log on the right](docs/screenshots/01-dashboard.png)
 
-More screenshots: [the job inspector](docs/screenshots/02-job-inspector.png), [dead letters and webhook deliveries](docs/screenshots/03-dead-letters-webhooks.png), [the dashboard at phone width](docs/screenshots/04-mobile.png).
+More screenshots: [the job inspector](docs/screenshots/02-job-inspector.png), [dead letters and webhook deliveries](docs/screenshots/03-dead-letters-webhooks.png), [the dashboard at phone width](docs/screenshots/04-mobile.png), [the retry and capacity planner](docs/screenshots/05-planner.png).
 
 ## Features
 
@@ -27,7 +27,8 @@ More screenshots: [the job inspector](docs/screenshots/02-job-inspector.png), [d
 - **Worker leases.** A reserved job holds a lease. If the worker dies, the next poll returns the job to the queue and counts the lost run as a failed attempt.
 - **Idempotency keys.** Enqueueing with a key that already exists returns the existing job instead of creating a second one.
 - **Signed webhooks.** `job.completed`, `job.failed` and `job.dlq` are posted to subscribed endpoints with an `X-FlowQueue-Signature` HMAC-SHA256 header. Every delivery is logged with status, duration and signature.
-- **Console.** A one-line telemetry bar, vertical queue tabs with depth, in-flight counts against capacity and pause controls, a jobs table with filters and search, a live event log (newest first), tabs under the table for dead letters, webhook deliveries and the enqueue form, and a job inspector with payload, result and attempts. Set in JetBrains Mono and Lexend with square corners and hairline rules.
+- **Retry and capacity planner.** For the selected queue, enter jobs per minute, run time and the share of runs that fail to see the average slots in use, the capacity that keeps use at or under 80%, the share of jobs that end in the dead letters, and the full retry schedule with the worker's jitter. It warns when the queue cannot keep up, when runs outlast the lease, and when the worker's poll settings cap the start rate. Capacity and runs per job can be saved to the queue, and the schedule and plan export as CSV and JSON. The numbers are steady-state averages and assume each run fails independently.
+- **Console.** A one-line telemetry bar, vertical queue tabs with depth, in-flight counts against capacity and pause controls, a jobs table with filters and search, a live event log (newest first), tabs under the table for dead letters, webhook deliveries, the enqueue form and the planner, and a job inspector with payload, result and attempts. Set in JetBrains Mono and Lexend with square corners and hairline rules.
 - **Demo mode** for GitHub Pages that needs no server.
 
 ## Getting started
@@ -107,7 +108,7 @@ React dashboard  --/api-->  Express routes --> controllers (validation) --> serv
 4. **Settle.** Completion or failure and the attempt record are written in one transaction, and only while the job is still `processing`. A late result from a worker that lost its lease is discarded.
 5. **Retry or dead-letter.** On failure the job is requeued with backoff, or moved to `dlq` when it has used `max_retries` runs. Webhook events are posted in the background.
 
-The rules that do not touch a database (priority weights, backoff, dead-letter and replay decisions, which jobs a poll may reserve, metrics definitions) live in `shared/queue-logic.ts`. The server tests check them against the SQL implementation, and the demo engine in the browser uses the same functions.
+The rules that do not touch a database (priority weights, backoff, dead-letter and replay decisions, which jobs a poll may reserve, metrics definitions, and the planner's retry schedule and capacity estimate) live in `shared/queue-logic.ts`. The server tests check them against the SQL implementation, and the demo engine in the browser uses the same functions.
 
 Design records: [ADR-001 queue architecture](docs/adr/ADR-001-relational-task-queue-architecture.md), [ADR-002 backoff and dead letters](docs/adr/ADR-002-exponential-backoff-and-dlq-strategy.md), [ADR-003 webhook signatures](docs/adr/ADR-003-webhook-hmac-signatures-and-delivery-guarantees.md).
 
@@ -167,9 +168,9 @@ const ok = expected.length === received.length &&
 npm test
 ```
 
-161 tests: 94 on the server (Vitest and Supertest, in-memory SQLite) and 67 in the client (Vitest, React Testing Library). The server tests cover routes and input validation, ordering and capacity, backoff, dead-lettering and replay, leases, signatures and delivery, and check the shared rules against the SQL queries. The client tests cover the main flows (filters, enqueueing, pausing, replay, the inspector, webhook tests, polling) and run the whole app against the demo engine. Tests use fake clocks and injected fetch and timers; none of them sleep.
+180 tests: 102 on the server (Vitest and Supertest, in-memory SQLite) and 78 in the client (Vitest, React Testing Library). The server tests cover routes and input validation, ordering and capacity, backoff, dead-lettering and replay, leases, signatures and delivery, and check the shared rules against the SQL queries and the planner math. The client tests cover the main flows (filters, enqueueing, pausing, replay, the inspector, webhook tests, polling, planning, saving and exporting a plan) and run the whole app against the demo engine. Tests use fake clocks and injected fetch and timers; none of them sleep.
 
-The client suite includes automated accessibility checks (axe, WCAG 2 A and AA rules) for the queue tabs, the jobs table, the dead letters, webhooks and enqueue tabs, the event log and the job inspector. jsdom cannot compute colors, so color contrast is checked outside it, from computed values in a real browser.
+The client suite includes automated accessibility checks (axe, WCAG 2 A and AA rules) for the queue tabs, the jobs table, the dead letters, webhooks, enqueue and planner tabs, the event log and the job inspector. jsdom cannot compute colors, so color contrast is checked outside it, from computed values in a real browser.
 
 CI runs lint, tests, `build` and `build:pages` on Node 22 and 24, then builds the Docker image and checks that the container answers `/api/health` and serves the dashboard.
 

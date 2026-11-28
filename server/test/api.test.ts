@@ -75,6 +75,57 @@ describe('API and worker integration', () => {
       expect(res.body.error).toContain(fragment);
     });
 
+    it('measures a queue over the last hour', async () => {
+      const queues = (await request(ctx.app).get('/api/queues')).body.data;
+      const notifications = queues.find((q: any) => q.name === 'notifications');
+      const before = (await request(ctx.app).get(`/api/queues/${notifications.id}/profile`)).body.data;
+      expect(before).toMatchObject({ queue_id: notifications.id, window_minutes: 60 });
+      expect(Object.keys(before).sort()).toEqual(
+        ['avg_run_ms', 'failed_run_share', 'failed_runs', 'finished_runs', 'jobs_created', 'jobs_per_minute', 'queue_id', 'window_minutes']
+      );
+
+      await request(ctx.app).post('/api/jobs').send({ queue_name: 'notifications', name: 'send_email' });
+      await ctx.workerService.pollOnce();
+
+      const res = await request(ctx.app).get(`/api/queues/${notifications.id}/profile?window_minutes=30`);
+      expect(res.status).toBe(200);
+      expect(res.body.data.window_minutes).toBe(30);
+      expect(res.body.data.jobs_created).toBeGreaterThanOrEqual(1);
+      expect(res.body.data.finished_runs).toBeGreaterThanOrEqual(1);
+      expect(res.body.data.avg_run_ms).not.toBeNull();
+      const hour = (await request(ctx.app).get(`/api/queues/${notifications.id}/profile`)).body.data;
+      expect(hour.jobs_created).toBe(before.jobs_created + 1);
+      expect(hour.finished_runs).toBe(before.finished_runs + 1);
+    });
+
+    it('counts nothing when the window holds no activity', () => {
+      const queue = ctx.queueRepo.getAllQueues()[0];
+      const later = new Date(Date.now() + 3 * 60 * 60 * 1000);
+      expect(ctx.queueService.getProfile(queue.id, 60, later)).toEqual({
+        queue_id: queue.id,
+        window_minutes: 60,
+        jobs_created: 0,
+        jobs_per_minute: 0,
+        finished_runs: 0,
+        failed_runs: 0,
+        failed_run_share: null,
+        avg_run_ms: null,
+      });
+    });
+
+    it('returns 404 for the profile of an unknown queue', async () => {
+      const res = await request(ctx.app).get('/api/queues/missing/profile');
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ success: false, error: 'Queue not found' });
+    });
+
+    it.each(['2', '1441', '7.5', 'abc'])('rejects the profile window %s', async (value) => {
+      const [queue] = (await request(ctx.app).get('/api/queues')).body.data;
+      const res = await request(ctx.app).get(`/api/queues/${queue.id}/profile?window_minutes=${value}`);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('window_minutes must be a whole number from 5 to 1440');
+    });
+
     it('does not start jobs of a paused queue', async () => {
       const queues = (await request(ctx.app).get('/api/queues')).body.data;
       const notifications = queues.find((q: any) => q.name === 'notifications');

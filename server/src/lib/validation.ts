@@ -1,5 +1,6 @@
 import { HttpError } from './errors.js';
 import type { EnqueueJobDto, JobPriority, JobStatus, UpdateQueueDto } from '../../../shared/types.js';
+import { PROFILE_WINDOW } from '../../../shared/queue-logic.js';
 
 const PRIORITIES: JobPriority[] = ['high', 'normal', 'low'];
 const STATUSES: JobStatus[] = ['queued', 'processing', 'completed', 'dlq'];
@@ -135,4 +136,10 @@ export function parseSubscriptionBody(body: unknown): { name: string; url: strin
 
 export function maskSecret(secret: string): string {
   return secret.length <= 4 ? '****' : `${secret.slice(0, 4)}${'*'.repeat(8)}`;
+}
+
+/** `window_minutes` query parameter for the queue profile; defaults to an hour. */
+export function parseProfileWindow(value: unknown): number {
+  if (value === undefined || value === '') return PROFILE_WINDOW.defaultMinutes;
+  return integerInRange(value, 'window_minutes', PROFILE_WINDOW.minMinutes, PROFILE_WINDOW.maxMinutes);
 }

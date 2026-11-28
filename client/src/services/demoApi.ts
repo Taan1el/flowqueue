@@ -27,6 +27,7 @@ export function resetDemoData(): void {
 export const demoApi: FlowQueueApi = {
   getMetrics: () => engine.getMetrics(),
   getQueues: () => engine.getQueues(),
+  getQueueProfile: (id, windowMinutes) => engine.getQueueProfile(id, windowMinutes),
   updateQueue: (id, updates) => engine.updateQueue(id, updates),
   listJobs: (params) => engine.listJobs(params),
   getJob: (id) => engine.getJob(id),

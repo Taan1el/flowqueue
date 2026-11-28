@@ -6,6 +6,7 @@ import {
   JobStatus,
   Queue,
   QueueMetrics,
+  QueueProfile,
   UpdateQueueDto,
   WebhookDelivery,
   WebhookSubscription,
@@ -44,6 +45,13 @@ export const api = {
     const res = await fetch(`${API_BASE}/queues`);
     const json: ApiResponse<QueueWithStats[]> = await res.json();
     if (!json.success || !json.data) throw new Error(json.error || 'Failed to fetch queues');
+    return json.data;
+  },
+
+  async getQueueProfile(id: string, windowMinutes = 60): Promise<QueueProfile> {
+    const res = await fetch(`${API_BASE}/queues/${encodeURIComponent(id)}/profile?window_minutes=${windowMinutes}`);
+    const json: ApiResponse<QueueProfile> = await res.json();
+    if (!json.success || !json.data) throw new Error(json.error || 'Failed to fetch the queue profile');
     return json.data;
   },
 

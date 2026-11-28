@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   computeBackoffSeconds,
   computeMetrics,
+  computeQueueProfile,
   planCapacity,
   planRetrySchedule,
   maxAttemptsAfterReplay,
@@ -278,5 +279,49 @@ describe('retry and capacity planner', () => {
     expect(() => planCapacity({ ...base, concurrency: 2.5 })).toThrow(/Capacity/);
     expect(() => planCapacity({ ...base, failureRate: 1.5 })).toThrow(/Failure rate/);
     expect(() => planCapacity({ ...base, runSeconds: Number.NaN })).toThrow(/Run time/);
+  });
+});
+
+describe('computeQueueProfile', () => {
+  const now = new Date('2026-11-28T12:00:00.000Z');
+  const at = (minutesAgo: number) => new Date(now.getTime() - minutesAgo * 60_000).toISOString();
+
+  it('counts arrivals and finished runs inside the window only', () => {
+    const jobs = [{ created_at: at(1) }, { created_at: at(30) }, { created_at: at(60) }, { created_at: at(61) }];
+    const attempts = [
+      { status: 'completed', started_at: at(2), finished_at: at(1), duration_ms: 1000 },
+      { status: 'failed', started_at: at(10), finished_at: at(9), duration_ms: 3000 },
+      { status: 'failed', started_at: at(70), finished_at: at(65), duration_ms: 9000 },
+      { status: 'processing', started_at: at(1), finished_at: null, duration_ms: null },
+      { status: 'completed', started_at: at(5), finished_at: null, duration_ms: null },
+    ];
+    expect(computeQueueProfile('q', jobs, attempts, now)).toEqual({
+      queue_id: 'q',
+      window_minutes: 60,
+      jobs_created: 3,
+      jobs_per_minute: 0.05,
+      finished_runs: 3,
+      failed_runs: 1,
+      failed_run_share: 0.3333,
+      avg_run_ms: 2000,
+    });
+  });
+
+  it('leaves the share and run time empty when nothing finished', () => {
+    const profile = computeQueueProfile('q', [{ created_at: at(3) }], [], now, 5);
+    expect(profile).toMatchObject({ jobs_created: 1, jobs_per_minute: 0.2, finished_runs: 0, failed_run_share: null, avg_run_ms: null });
+  });
+
+  it('reports a queue whose runs all fail', () => {
+    const attempts = [1, 2, 3].map((m) => ({ status: 'failed', started_at: at(m), finished_at: at(m), duration_ms: 500 }));
+    expect(computeQueueProfile('q', [], attempts, now)).toMatchObject({ finished_runs: 3, failed_runs: 3, failed_run_share: 1, avg_run_ms: 500 });
+  });
+
+  it('ignores events after now and rejects windows it does not support', () => {
+    const future = [{ status: 'completed', started_at: at(-2), finished_at: at(-1), duration_ms: 100 }];
+    expect(computeQueueProfile('q', [{ created_at: at(-1) }], future, now)).toMatchObject({ jobs_created: 0, finished_runs: 0 });
+    expect(() => computeQueueProfile('q', [], [], now, 4)).toThrow('window_minutes must be a whole number from 5 to 1440');
+    expect(() => computeQueueProfile('q', [], [], now, 1441)).toThrow(RangeError);
+    expect(() => computeQueueProfile('q', [], [], now, 7.5)).toThrow(RangeError);
   });
 });

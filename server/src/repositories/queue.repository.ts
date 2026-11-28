@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { Queue, UpdateQueueDto } from '../../../shared/types.js';
+import type { ProfileAttempt } from '../../../shared/queue-logic.js';
 
 export interface QueueWithStats extends Queue {
   active_jobs: number;
@@ -74,6 +75,38 @@ export class QueueRepository {
       backoff_base_sec: Number(row.backoff_base_sec),
       is_paused: Boolean(row.is_paused),
       created_at: row.created_at,
+    };
+  }
+
+  /**
+   * Rows for computeQueueProfile: the queue's jobs created since `since` and
+   * its finished attempts that ended (or, without an end, started) since then.
+   */
+  getProfileRows(
+    queueId: string,
+    since: string
+  ): { jobs: { created_at: string }[]; attempts: ProfileAttempt[] } {
+    const jobs = this.db
+      .prepare('SELECT created_at FROM jobs WHERE queue_id = ? AND created_at >= ?;')
+      .all(queueId, since) as { created_at: string }[];
+    const attempts = this.db
+      .prepare(`
+        SELECT a.status, a.started_at, a.finished_at, a.duration_ms
+        FROM job_attempts a
+        JOIN jobs j ON j.id = a.job_id
+        WHERE j.queue_id = ?
+          AND a.status IN ('completed', 'failed')
+          AND COALESCE(a.finished_at, a.started_at) >= ?;
+      `)
+      .all(queueId, since) as any[];
+    return {
+      jobs: jobs.map((j) => ({ created_at: String(j.created_at) })),
+      attempts: attempts.map((a) => ({
+        status: String(a.status),
+        started_at: String(a.started_at),
+        finished_at: a.finished_at === null ? null : String(a.finished_at),
+        duration_ms: a.duration_ms === null ? null : Number(a.duration_ms),
+      })),
     };
   }
 

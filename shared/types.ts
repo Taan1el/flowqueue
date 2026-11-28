@@ -115,3 +115,19 @@ export interface ApiResponse<T> {
   data?: T;
   error?: string;
 }
+
+/** What a queue actually did over a trailing window, used to prefill the planner. */
+export interface QueueProfile {
+  queue_id: string;
+  window_minutes: number;
+  /** Jobs created in the window. */
+  jobs_created: number;
+  jobs_per_minute: number;
+  /** Runs that finished (completed or failed) in the window. */
+  finished_runs: number;
+  failed_runs: number;
+  /** Failed runs divided by finished runs, or null when nothing finished. */
+  failed_run_share: number | null;
+  /** Average duration of the finished runs, or null when none had a duration. */
+  avg_run_ms: number | null;
+}

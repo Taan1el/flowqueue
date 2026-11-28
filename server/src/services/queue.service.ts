@@ -1,6 +1,7 @@
 import { QueueRepository, QueueWithStats } from '../repositories/queue.repository.js';
 import { JobRepository, ListJobsFilter } from '../repositories/job.repository.js';
-import { EnqueueJobDto, Job, JobPriority, UpdateQueueDto } from '../../../shared/types.js';
+import { EnqueueJobDto, Job, JobPriority, QueueProfile, UpdateQueueDto } from '../../../shared/types.js';
+import { computeQueueProfile, PROFILE_WINDOW } from '../../../shared/queue-logic.js';
 import { HttpError } from '../lib/errors.js';
 
 export class QueueService {
@@ -11,6 +12,14 @@ export class QueueService {
 
   listQueues(): QueueWithStats[] {
     return this.queueRepo.getAllQueues();
+  }
+
+  /** Measured arrivals, run time and failed-run share over a trailing window, or null for an unknown queue. */
+  getProfile(id: string, windowMinutes: number = PROFILE_WINDOW.defaultMinutes, now: Date = new Date()): QueueProfile | null {
+    if (!this.queueRepo.getQueueById(id)) return null;
+    const since = new Date(now.getTime() - windowMinutes * 60 * 1000).toISOString();
+    const rows = this.queueRepo.getProfileRows(id, since);
+    return computeQueueProfile(id, rows.jobs, rows.attempts, now, windowMinutes);
   }
 
   updateQueue(id: string, updates: UpdateQueueDto) {

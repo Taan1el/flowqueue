@@ -10,6 +10,7 @@ import type {
   JobStatus,
   Queue,
   QueueMetrics,
+  QueueProfile,
   UpdateQueueDto,
   WebhookDelivery,
   WebhookSubscription,
@@ -17,6 +18,7 @@ import type {
 import {
   computeBackoffSeconds,
   computeMetrics,
+  computeQueueProfile,
   maxAttemptsAfterReplay,
   selectClaimable,
   shouldDeadLetter,
@@ -417,6 +419,13 @@ export class DemoEngine {
   async getQueues(): Promise<DemoQueueStats[]> {
     await this.ready;
     return [...this.queues].sort((a, b) => a.name.localeCompare(b.name)).map((q) => this.publicQueue(q));
+  }
+
+  async getQueueProfile(id: string, windowMinutes = 60): Promise<QueueProfile> {
+    await this.ready;
+    if (!this.queues.some((q) => q.id === id)) throw new Error('Queue not found');
+    const jobs = this.jobs.filter((j) => j.queue_id === id);
+    return computeQueueProfile(id, jobs, jobs.flatMap((j) => j.attempts_list), new Date(this.now()), windowMinutes);
   }
 
   async updateQueue(id: string, updates: UpdateQueueDto): Promise<Queue> {

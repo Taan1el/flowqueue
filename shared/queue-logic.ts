@@ -1,4 +1,4 @@
-import type { Job, JobPriority, QueueMetrics } from './types.js';
+import type { Job, JobPriority, QueueMetrics, QueueProfile } from './types.js';
 import { PRIORITY_WEIGHTS } from './types.js';
 
 // Pure queue rules shared by the Express server and the in-browser demo.
@@ -290,5 +290,68 @@ export function planCapacity(input: CapacityInput): CapacityPlan {
     capacityFor80,
     pollStartsPerMinute,
     warnings,
+  };
+}
+
+export const PROFILE_WINDOW = { defaultMinutes: 60, minMinutes: 5, maxMinutes: 1440 };
+
+export interface ProfileAttempt {
+  status: string;
+  started_at: string;
+  finished_at?: string | null;
+  duration_ms?: number | null;
+}
+
+/**
+ * What one queue did in the `windowMinutes` before `now`: arrivals by
+ * created_at, and finished runs (completed or failed) by finished_at. Runs still
+ * processing are left out. Callers pass only the queue's own jobs and attempts.
+ */
+export function computeQueueProfile(
+  queueId: string,
+  jobs: Pick<Job, 'created_at'>[],
+  attempts: ProfileAttempt[],
+  now: Date,
+  windowMinutes: number = PROFILE_WINDOW.defaultMinutes
+): QueueProfile {
+  if (
+    !Number.isInteger(windowMinutes) ||
+    windowMinutes < PROFILE_WINDOW.minMinutes ||
+    windowMinutes > PROFILE_WINDOW.maxMinutes
+  ) {
+    throw new RangeError(
+      `window_minutes must be a whole number from ${PROFILE_WINDOW.minMinutes} to ${PROFILE_WINDOW.maxMinutes}`
+    );
+  }
+  const since = new Date(now.getTime() - windowMinutes * 60 * 1000).toISOString();
+  const until = now.toISOString();
+  const inWindow = (at: string | null | undefined) => typeof at === 'string' && at >= since && at <= until;
+
+  const jobsCreated = jobs.filter((j) => inWindow(j.created_at)).length;
+
+  let finished = 0;
+  let failed = 0;
+  let durationSum = 0;
+  let durationCount = 0;
+  for (const attempt of attempts) {
+    if (attempt.status !== 'completed' && attempt.status !== 'failed') continue;
+    if (!inWindow(attempt.finished_at ?? attempt.started_at)) continue;
+    finished += 1;
+    if (attempt.status === 'failed') failed += 1;
+    if (typeof attempt.duration_ms === 'number' && Number.isFinite(attempt.duration_ms) && attempt.duration_ms >= 0) {
+      durationSum += attempt.duration_ms;
+      durationCount += 1;
+    }
+  }
+
+  return {
+    queue_id: queueId,
+    window_minutes: windowMinutes,
+    jobs_created: jobsCreated,
+    jobs_per_minute: Math.round((jobsCreated / windowMinutes) * 100) / 100,
+    finished_runs: finished,
+    failed_runs: failed,
+    failed_run_share: finished > 0 ? Math.round((failed / finished) * 10000) / 10000 : null,
+    avg_run_ms: durationCount > 0 ? Math.round(durationSum / durationCount) : null,
   };
 }

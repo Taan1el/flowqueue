@@ -133,6 +133,20 @@ describe('DemoEngine', () => {
   });
 
   describe('API surface', () => {
+    it('measures a queue from its own jobs and runs', async () => {
+      const notifications = (await engine.getQueues()).find((q) => q.name === 'notifications')!;
+      const before = await engine.getQueueProfile(notifications.id);
+      expect(before).toMatchObject({ queue_id: notifications.id, window_minutes: 60 });
+      await engine.enqueueJob({ queue_name: 'notifications', name: 'send_welcome_email', payload: { email: 'a@b.co' } });
+      run(8);
+      const after = await engine.getQueueProfile(notifications.id);
+      expect(after.jobs_created).toBe(before.jobs_created + 1);
+      expect(after.finished_runs).toBeGreaterThan(before.finished_runs);
+      expect(after.avg_run_ms).toBeGreaterThan(0);
+      await expect(engine.getQueueProfile('missing')).rejects.toThrow('Queue not found');
+      await expect(engine.getQueueProfile(notifications.id, 2)).rejects.toThrow(/window_minutes/);
+    });
+
     it('applies the filters and the search', async () => {
       const queues = await engine.getQueues();
       const billing = queues.find((q) => q.name === 'billing-webhooks')!;

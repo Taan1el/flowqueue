@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - A Planner tab under the jobs table. For the selected queue it estimates average slots in use, the capacity for 80% use, runs per job and the dead-letter share from jobs per minute, run time and failed-run share, and lists the retry schedule with the worker's 0 or 1 second jitter. It warns when the queue cannot keep up, when runs outlast the lease and when the worker's poll settings limit starts. Capacity and runs per job can be saved to the queue; the schedule exports as CSV and the plan as JSON.
+- `GET /api/queues/:id/profile` reports what a queue did over a trailing window (5 to 1440 minutes, default 60): jobs created per minute, finished and failed runs, the failed-run share and the average run time. The in-browser demo answers the same call from its own jobs.
+- The planner fills jobs per minute, run time and failed runs from the last hour of the selected queue, says what it measured, keeps any value typed before the numbers arrive, and has a "Use measured values" button to restore them. The exported plan includes the measured profile. Figures too small for their precision, such as slots in use under light traffic, read "< 0.01" instead of 0.
 - `planRetrySchedule` and `planCapacity` in `shared/queue-logic.ts`, built on the same backoff and dead-letter rules as the worker.
 - Automated accessibility tests for the queue tabs, jobs table, dead letters, webhooks and enqueue tabs, event log and job inspector, using axe with the WCAG 2 A and AA rules. Color contrast is skipped in jsdom and checked separately.
 - A test that checks every scrollable table, code block and the event log can be reached and named from the keyboard.

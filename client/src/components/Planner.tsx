@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, TriangleAlert } from 'lucide-react';
 import { api } from '../services/index.js';
 import type { QueueWithStats } from '../services/index.js';
 import { planCapacity, planRetrySchedule } from '../../../shared/queue-logic.js';
 import type { CapacityPlan, RetryStep } from '../../../shared/queue-logic.js';
+import type { QueueProfile } from '../../../shared/types.js';
 import { formatSeconds, formatSecondsRange } from '../utils/format.js';
 import { formatCount } from '../utils/pluralize.js';
 import { downloadFile } from '../utils/download.js';
@@ -41,6 +42,12 @@ const round = (value: number, digits: number) => {
   return text.includes('.') ? text.replace(/\.?0+$/, '') : text;
 };
 
+/** Like round(), but a value too small to show at `digits` reads "< 0.01" instead of 0. */
+export const roundSmall = (value: number, digits: number) => {
+  const text = round(value, digits);
+  return value > 0 && Number(text) === 0 ? `< ${(10 ** -digits).toFixed(digits)}` : text;
+};
+
 const percent = (share: number) => {
   if (share === 0) return '0%';
   const value = share * 100;
@@ -51,6 +58,36 @@ const perHour = (count: number) => {
   if (count === 0) return 'none per hour';
   return count < 0.1 ? 'fewer than 0.1 per hour' : `about ${round(count, 1)} per hour`;
 };
+
+type TrafficField = 'arrivals' | 'runSeconds' | 'failurePercent';
+
+/** Planner values taken from a measured profile; fields without data are left out. */
+export function measuredValues(profile: QueueProfile): Partial<Record<TrafficField, string>> {
+  const out: Partial<Record<TrafficField, string>> = {};
+  if (profile.jobs_created > 0) out.arrivals = round(profile.jobs_per_minute, 2);
+  if (profile.avg_run_ms !== null && profile.avg_run_ms > 0) out.runSeconds = round(profile.avg_run_ms / 1000, 3);
+  if (profile.failed_run_share !== null) out.failurePercent = round(profile.failed_run_share * 100, 1);
+  return out;
+}
+
+const windowText = (minutes: number) => (minutes === 60 ? 'the last hour' : `the last ${formatCount(minutes, 'minute')}`);
+
+export function profileSummary(profile: QueueProfile, queueName: string): string {
+  const when = windowText(profile.window_minutes);
+  if (profile.jobs_created === 0 && profile.finished_runs === 0) {
+    return `Nothing ran on ${queueName} in ${when}, so traffic below uses example values.`;
+  }
+  const parts = [`${formatCount(profile.jobs_created, 'job')} created (${round(profile.jobs_per_minute, 2)} per minute)`];
+  if (profile.finished_runs > 0) {
+    parts.push(
+      `${formatCount(profile.finished_runs, 'finished run')}, ${profile.failed_runs} failed (${round((profile.failed_run_share ?? 0) * 100, 1)}%)`
+    );
+    if (profile.avg_run_ms !== null) parts.push(`${round(profile.avg_run_ms / 1000, 3)} s average run`);
+  } else {
+    parts.push('no finished runs');
+  }
+  return `Measured on ${queueName} over ${when}: ${parts.join(', ')}.`;
+}
 
 export function scheduleCsv(steps: RetryStep[]): string {
   const header = 'failed_run,next_run,wait_min_s,wait_max_s,elapsed_min_s,elapsed_max_s';
@@ -74,6 +111,32 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
   }));
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [profile, setProfile] = useState<
+    { state: 'loading' } | { state: 'ready'; data: QueueProfile } | { state: 'error'; message: string }
+  >({ state: 'loading' });
+  const queueId = queue?.id;
+  // Fields the person has typed in; a profile that arrives later leaves them alone.
+  const edited = useRef(new Set<FieldId>());
+
+  useEffect(() => {
+    if (!queueId) return;
+    let live = true;
+    (async () => {
+      try {
+        const data = await api.getQueueProfile(queueId);
+        if (!live) return;
+        setProfile({ state: 'ready', data });
+        // Prefill traffic from what the queue did, except fields already typed in.
+        const fill = Object.entries(measuredValues(data)).filter(([id]) => !edited.current.has(id as FieldId));
+        if (fill.length > 0) setValues((prev) => ({ ...prev, ...Object.fromEntries(fill) }));
+      } catch (err) {
+        if (live) setProfile({ state: 'error', message: err instanceof Error ? err.message : String(err) });
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [queueId]);
 
   const result = useMemo((): { plan: CapacityPlan; steps: RetryStep[] } | { error: string } => {
     const empty = FIELDS.find((f) => values[f.id].trim() === '');
@@ -109,11 +172,15 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
   }
 
   const ok = 'plan' in result;
+  const measured = profile.state === 'ready' ? measuredValues(profile.data) : {};
+  const measuredEntries = Object.entries(measured) as [TrafficField, string][];
+  const usingMeasured = measuredEntries.every(([id, v]) => Number(values[id]) === Number(v));
   const concurrency = Number(values.concurrency);
   const maxRuns = Number(values.maxRuns);
   const unchanged = concurrency === queue.concurrency && maxRuns === queue.max_retries;
 
   const setField = (id: FieldId, value: string) => {
+    edited.current.add(id);
     setFeedback(null);
     setValues((prev) => ({ ...prev, [id]: value }));
   };
@@ -154,6 +221,7 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
         warnings: result.plan.warnings,
       },
       retry_schedule: result.steps,
+      ...(profile.state === 'ready' ? { measured: profile.data } : {}),
     };
     downloadFile(`${queue.name}-plan.json`, `${JSON.stringify(body, null, 2)}\n`, 'application/json');
   };
@@ -169,6 +237,28 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
         Steady-traffic averages, with each run failing on its own at the rate you enter. Nothing changes on the queue until you
         save.
       </p>
+
+      <div className="planner-measured">
+        <p className="section-note" role="status">
+          {profile.state === 'loading' && `Loading what ${queue.name} did in the last hour.`}
+          {profile.state === 'error' &&
+            `Could not load measured traffic (${profile.message}), so traffic below uses example values.`}
+          {profile.state === 'ready' && profileSummary(profile.data, queue.name)}
+        </p>
+        {measuredEntries.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={usingMeasured}
+            onClick={() => {
+              setFeedback(null);
+              setValues((prev) => ({ ...prev, ...measured }));
+            }}
+          >
+            Use measured values
+          </button>
+        )}
+      </div>
 
       <div className="planner-grid">
         {FIELDS.map((f) => (
@@ -197,7 +287,7 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
             <div>
               <dt>Slots in use on average</dt>
               <dd>
-                {`${round(result.plan.busySlots, 2)} of ${concurrency} (${round(result.plan.utilization * 100, 1)}%)`}
+                {`${roundSmall(result.plan.busySlots, 2)} of ${concurrency} (${roundSmall(result.plan.utilization * 100, 1)}%)`}
                 <span className="meter" aria-hidden="true">
                   <span
                     className={`meter-fill${result.plan.utilization > 0.8 ? ' is-hot' : ''}`}
@@ -216,7 +306,7 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
             </div>
             <div>
               <dt>Runs per minute</dt>
-              <dd>{round(result.plan.runsPerMinute, 1)}</dd>
+              <dd>{roundSmall(result.plan.runsPerMinute, 1)}</dd>
             </div>
             <div>
               <dt>Jobs that reach the dead letters</dt>

@@ -13,6 +13,7 @@ vi.mock('../services/api.js', () => ({
     listJobs: vi.fn(),
     getJob: vi.fn(),
     enqueueJob: vi.fn(),
+    getQueueProfile: vi.fn(),
     updateQueue: vi.fn(),
     retryJob: vi.fn(),
     getWebhookSubscriptions: vi.fn(),
@@ -68,6 +69,16 @@ describe('accessibility', () => {
     vi.mocked(api.getWebhookSubscriptions).mockResolvedValue([subscription]);
     vi.mocked(api.getWebhookDeliveries).mockResolvedValue([delivery]);
     vi.mocked(api.getJob).mockResolvedValue({ ...failing, attempts_list: [] });
+    vi.mocked(api.getQueueProfile).mockResolvedValue({
+      queue_id: 'q-1',
+      window_minutes: 60,
+      jobs_created: 12,
+      jobs_per_minute: 0.2,
+      finished_runs: 10,
+      failed_runs: 2,
+      failed_run_share: 0.2,
+      avg_run_ms: 1400,
+    });
   });
 
   async function renderLoaded() {
@@ -105,6 +116,7 @@ describe('accessibility', () => {
     const { user, container } = await renderLoaded();
     await user.click(screen.getByRole('tab', { name: 'Planner' }));
     await screen.findByRole('region', { name: 'Retry schedule' });
+    await screen.findByRole('button', { name: 'Use measured values' });
     expect(await axe(container)).toHaveNoViolations();
   });
 

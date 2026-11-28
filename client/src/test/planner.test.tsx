@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { App } from '../App.js';
 import { api } from '../services/api.js';
-import { scheduleCsv } from '../components/Planner.js';
+import { measuredValues, profileSummary, roundSmall, scheduleCsv } from '../components/Planner.js';
+import type { QueueProfile } from '../../../shared/types.js';
 import { planRetrySchedule } from '../../../shared/queue-logic.js';
 import { formatSeconds, formatSecondsRange } from '../utils/format.js';
 
@@ -13,6 +14,7 @@ vi.mock('../services/api.js', () => ({
     listJobs: vi.fn(),
     getJob: vi.fn(),
     enqueueJob: vi.fn(),
+    getQueueProfile: vi.fn(),
     updateQueue: vi.fn(),
     retryJob: vi.fn(),
     getWebhookSubscriptions: vi.fn(),
@@ -42,6 +44,26 @@ const readBlob = (blob: Blob) =>
     reader.readAsText(blob);
   });
 
+const quiet: QueueProfile = {
+  queue_id: 'q-1',
+  window_minutes: 60,
+  jobs_created: 0,
+  jobs_per_minute: 0,
+  finished_runs: 0,
+  failed_runs: 0,
+  failed_run_share: null,
+  avg_run_ms: null,
+};
+const busy: QueueProfile = {
+  ...quiet,
+  jobs_created: 12,
+  jobs_per_minute: 0.2,
+  finished_runs: 10,
+  failed_runs: 2,
+  failed_run_share: 0.2,
+  avg_run_ms: 1400,
+};
+
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 
 describe('retry and capacity planner', () => {
@@ -60,6 +82,7 @@ describe('retry and capacity planner', () => {
     vi.mocked(api.listJobs).mockResolvedValue({ jobs: [], total: 0 });
     vi.mocked(api.getWebhookSubscriptions).mockResolvedValue([]);
     vi.mocked(api.getWebhookDeliveries).mockResolvedValue([]);
+    vi.mocked(api.getQueueProfile).mockResolvedValue(quiet);
   });
 
   it('starts from the first queue and its settings', async () => {
@@ -150,6 +173,121 @@ describe('retry and capacity planner', () => {
     expect(json.result.capacity_for_80_percent).toBe(2);
     expect(json.retry_schedule).toHaveLength(3);
     click.mockRestore();
+  });
+});
+
+describe('planner traffic from the measured profile', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getMetrics).mockResolvedValue({
+      total_enqueued: 0,
+      active_processing: 0,
+      completed_today: 0,
+      failed_today: 0,
+      dlq_count: 0,
+      avg_duration_ms: 0,
+      throughput_per_minute: 0,
+    });
+    vi.mocked(api.getQueues).mockResolvedValue(queues);
+    vi.mocked(api.listJobs).mockResolvedValue({ jobs: [], total: 0 });
+    vi.mocked(api.getWebhookSubscriptions).mockResolvedValue([]);
+    vi.mocked(api.getWebhookDeliveries).mockResolvedValue([]);
+    vi.mocked(api.getQueueProfile).mockResolvedValue(quiet);
+  });
+
+  it('prefills traffic from the last hour and can restore it after edits', async () => {
+    vi.mocked(api.getQueueProfile).mockResolvedValue(busy);
+    const panel = await openPlanner();
+    expect(
+      await within(panel).findByText(
+        'Measured on notifications over the last hour: 12 jobs created (0.2 per minute), 10 finished runs, 2 failed (20%), 1.4 s average run.'
+      )
+    ).toBeInTheDocument();
+    expect(api.getQueueProfile).toHaveBeenCalledWith('q-1');
+    expect(field('Jobs per minute').value).toBe('0.2');
+    expect(field('Run time (s)').value).toBe('1.4');
+    expect(field('Failed runs (%)').value).toBe('20');
+    const restore = within(panel).getByRole('button', { name: 'Use measured values' });
+    expect(restore).toBeDisabled();
+    fireEvent.change(field('Run time (s)'), { target: { value: '30' } });
+    expect(restore).toBeEnabled();
+    fireEvent.click(restore);
+    expect(field('Run time (s)').value).toBe('1.4');
+    expect(restore).toBeDisabled();
+  });
+
+  it('keeps a value typed before the profile arrives', async () => {
+    let resolve: (p: QueueProfile) => void = () => {};
+    vi.mocked(api.getQueueProfile).mockReturnValue(new Promise((r) => (resolve = r)));
+    const panel = await openPlanner();
+    expect(within(panel).getByText('Loading what notifications did in the last hour.')).toBeInTheDocument();
+    fireEvent.change(field('Run time (s)'), { target: { value: '7' } });
+    resolve(busy);
+    await within(panel).findByText(/Measured on notifications/);
+    expect(field('Run time (s)').value).toBe('7');
+    expect(field('Jobs per minute').value).toBe('0.2');
+  });
+
+  it('keeps the example values when nothing ran', async () => {
+    const panel = await openPlanner();
+    expect(
+      await within(panel).findByText('Nothing ran on notifications in the last hour, so traffic below uses example values.')
+    ).toBeInTheDocument();
+    expect(field('Jobs per minute').value).toBe('30');
+    expect(within(panel).queryByRole('button', { name: 'Use measured values' })).not.toBeInTheDocument();
+  });
+
+  it('says so when the profile cannot be loaded', async () => {
+    vi.mocked(api.getQueueProfile).mockRejectedValue(new Error('Queue not found'));
+    const panel = await openPlanner();
+    expect(
+      await within(panel).findByText('Could not load measured traffic (Queue not found), so traffic below uses example values.')
+    ).toBeInTheDocument();
+    expect(field('Run time (s)').value).toBe('2');
+  });
+
+  it('adds the measured profile to the exported plan', async () => {
+    vi.mocked(api.getQueueProfile).mockResolvedValue(busy);
+    const blobs: Blob[] = [];
+    Object.assign(URL, {
+      createObjectURL: vi.fn((blob: Blob) => {
+        blobs.push(blob);
+        return 'blob:plan';
+      }),
+      revokeObjectURL: vi.fn(),
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const panel = await openPlanner();
+    await within(panel).findByText(/Measured on notifications/);
+    fireEvent.click(within(panel).getByRole('button', { name: /Export plan JSON/ }));
+    const json = JSON.parse(await readBlob(blobs[0]));
+    expect(json.measured).toEqual(busy);
+    expect(json.traffic).toEqual({ jobs_per_minute: 0.2, run_seconds: 1.4, failed_run_share: 0.2 });
+    click.mockRestore();
+  });
+
+  it('shows light measured traffic as a small value instead of zero', async () => {
+    vi.mocked(api.getQueueProfile).mockResolvedValue({ ...busy, jobs_created: 3, jobs_per_minute: 0.05, avg_run_ms: 674, failed_run_share: 0 });
+    const panel = await openPlanner();
+    expect(await within(panel).findByText('< 0.01 of 5 (< 0.1%)')).toBeInTheDocument();
+    expect(roundSmall(0, 2)).toBe('0');
+    expect(roundSmall(0.004, 2)).toBe('< 0.01');
+    expect(roundSmall(0.006, 2)).toBe('0.01');
+    expect(roundSmall(0.04, 1)).toBe('< 0.1');
+  });
+
+  it('only fills the fields the profile has data for', () => {
+    expect(measuredValues(quiet)).toEqual({});
+    expect(measuredValues({ ...quiet, jobs_created: 3, jobs_per_minute: 0.05 })).toEqual({ arrivals: '0.05' });
+    expect(measuredValues({ ...busy, avg_run_ms: 0 })).toEqual({ arrivals: '0.2', failurePercent: '20' });
+    expect(measuredValues({ ...busy, avg_run_ms: 1234, failed_run_share: 0.3333 })).toEqual({
+      arrivals: '0.2',
+      runSeconds: '1.234',
+      failurePercent: '33.3',
+    });
+    expect(profileSummary({ ...quiet, jobs_created: 4, jobs_per_minute: 0.8, window_minutes: 5 }, 'billing')).toBe(
+      'Measured on billing over the last 5 minutes: 4 jobs created (0.8 per minute), no finished runs.'
+    );
   });
 });
 

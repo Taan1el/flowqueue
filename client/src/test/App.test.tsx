@@ -11,6 +11,7 @@ vi.mock('../services/api.js', () => ({
     listJobs: vi.fn(),
     getJob: vi.fn(),
     enqueueJob: vi.fn(),
+    getQueueProfile: vi.fn(),
     updateQueue: vi.fn(),
     retryJob: vi.fn(),
     getWebhookSubscriptions: vi.fn(),

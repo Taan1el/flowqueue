@@ -1187,6 +1187,27 @@ textarea {
   margin-bottom: var(--step);
 }
 
+/* What the queue measured, with the button that copies it into the fields. */
+.planner-measured {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  justify-content: space-between;
+  border-left: 3px solid var(--accent);
+  padding: 0.25rem 0 0.25rem 0.75rem;
+  margin-bottom: var(--step);
+}
+
+.planner-measured .section-note {
+  flex: 1 1 280px;
+  margin: 0;
+}
+
+.planner-measured .btn {
+  flex: none;
+}
+
 .planner-facts {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));

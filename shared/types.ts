@@ -123,6 +123,13 @@ export interface QueueProfile {
   /** Jobs created in the window. */
   jobs_created: number;
   jobs_per_minute: number;
+  /**
+   * Most jobs created in one minute of the window. Minutes are counted back
+   * from the end of the window, so the last 60 seconds are one minute.
+   */
+  busiest_minute_jobs: number;
+  /** Start of that minute (the earliest one on a tie), or null when no job was created. */
+  busiest_minute_start: string | null;
   /** Runs that finished (completed or failed) in the window. */
   finished_runs: number;
   failed_runs: number;

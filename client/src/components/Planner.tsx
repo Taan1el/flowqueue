@@ -77,7 +77,11 @@ export function profileSummary(profile: QueueProfile, queueName: string): string
   if (profile.jobs_created === 0 && profile.finished_runs === 0) {
     return `Nothing ran on ${queueName} in ${when}, so traffic below uses example values.`;
   }
-  const parts = [`${formatCount(profile.jobs_created, 'job')} created (${round(profile.jobs_per_minute, 2)} per minute)`];
+  const parts = [
+    `${formatCount(profile.jobs_created, 'job')} created (${round(profile.jobs_per_minute, 2)} per minute${
+      profile.jobs_created > 0 ? `, busiest minute ${formatCount(profile.busiest_minute_jobs, 'job')}` : ''
+    })`,
+  ];
   if (profile.finished_runs > 0) {
     parts.push(
       `${formatCount(profile.finished_runs, 'finished run')}, ${profile.failed_runs} failed (${round((profile.failed_run_share ?? 0) * 100, 1)}%)`
@@ -87,6 +91,11 @@ export function profileSummary(profile: QueueProfile, queueName: string): string
     parts.push('no finished runs');
   }
   return `Measured on ${queueName} over ${when}: ${parts.join(', ')}.`;
+}
+
+/** Jobs in the busiest measured minute, when it is above the average rate; otherwise null. */
+export function burstRate(profile: QueueProfile): number | null {
+  return profile.busiest_minute_jobs > profile.jobs_per_minute ? profile.busiest_minute_jobs : null;
 }
 
 export function scheduleCsv(steps: RetryStep[]): string {
@@ -138,7 +147,9 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
     };
   }, [queueId]);
 
-  const result = useMemo((): { plan: CapacityPlan; steps: RetryStep[] } | { error: string } => {
+  const burst = profile.state === 'ready' ? burstRate(profile.data) : null;
+
+  const result = useMemo((): { plan: CapacityPlan; peak: CapacityPlan | null; steps: RetryStep[] } | { error: string } => {
     const empty = FIELDS.find((f) => values[f.id].trim() === '');
     if (empty) return { error: `Enter a value for ${empty.label.toLowerCase()}.` };
     const n = (id: FieldId) => Number(values[id]);
@@ -151,7 +162,7 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
       return { error: 'Failed runs (%) must be a number from 0 to 100.' };
     }
     try {
-      const plan = planCapacity({
+      const input = {
         arrivalsPerMinute: n('arrivals'),
         runSeconds: n('runSeconds'),
         failureRate: failurePercent / 100,
@@ -160,12 +171,15 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
         leaseSeconds: n('lease'),
         pollMs: n('pollMs'),
         batchSize: n('batchSize'),
-      });
-      return { plan, steps: planRetrySchedule(n('maxRuns'), backoff, n('runSeconds')) };
+      };
+      const plan = planCapacity(input);
+      // Only worth showing when the busiest minute is above the rate being planned for.
+      const peak = burst !== null && burst > input.arrivalsPerMinute ? planCapacity({ ...input, arrivalsPerMinute: burst }) : null;
+      return { plan, peak, steps: planRetrySchedule(n('maxRuns'), backoff, n('runSeconds')) };
     } catch (err) {
       return { error: err instanceof Error ? err.message : String(err) };
     }
-  }, [values]);
+  }, [values, burst]);
 
   if (!queue) {
     return <p className="list-empty">No queues to plan for yet.</p>;
@@ -219,6 +233,16 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
         dead_letter_share: result.plan.deadLetterShare,
         dead_letters_per_hour: result.plan.deadLettersPerHour,
         warnings: result.plan.warnings,
+        ...(result.peak && burst !== null
+          ? {
+              busiest_minute: {
+                jobs_per_minute: burst,
+                busy_slots: result.peak.busySlots,
+                utilization: result.peak.utilization,
+                capacity_for_80_percent: result.peak.capacityFor80,
+              },
+            }
+          : {}),
       },
       retry_schedule: result.steps,
       ...(profile.state === 'ready' ? { measured: profile.data } : {}),
@@ -227,6 +251,16 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
   };
 
   const last = ok ? result.steps[result.steps.length - 1] : undefined;
+  const warnings = ok ? [...result.plan.warnings] : [];
+  if (ok && result.peak && result.plan.utilization < 1) {
+    if (result.peak.utilization >= 1) {
+      warnings.push(
+        'In the busiest measured minute, runs arrived faster than this capacity finishes them, so a backlog builds during bursts like it.'
+      );
+    } else if (result.peak.utilization > 0.8 && result.plan.utilization <= 0.8) {
+      warnings.push('The busiest measured minute uses more than 80% of the slots, so jobs in bursts like it may wait.');
+    }
+  }
 
   return (
     <div className="planner">
@@ -256,6 +290,19 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
             }}
           >
             Use measured values
+          </button>
+        )}
+        {burst !== null && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={Number(values.arrivals) === burst}
+            onClick={() => {
+              setFeedback(null);
+              setValues((prev) => ({ ...prev, arrivals: String(burst) }));
+            }}
+          >
+            Size for the busiest minute
           </button>
         )}
       </div>
@@ -300,6 +347,17 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
               <dt>Capacity for 80% use</dt>
               <dd>{formatCount(result.plan.capacityFor80, 'slot')}</dd>
             </div>
+            {result.peak && burst !== null && (
+              <div>
+                <dt>{`In the busiest measured minute (${formatCount(burst, 'job')})`}</dt>
+                <dd>
+                  {`${roundSmall(result.peak.busySlots, 2)} of ${concurrency} slots in use (${roundSmall(
+                    result.peak.utilization * 100,
+                    1
+                  )}%), ${formatCount(result.peak.capacityFor80, 'slot')} for 80% use`}
+                </dd>
+              </div>
+            )}
             <div>
               <dt>Runs per job on average</dt>
               <dd>{round(result.plan.expectedRunsPerJob, 3)}</dd>
@@ -324,9 +382,9 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
             )}
           </dl>
 
-          {result.plan.warnings.length > 0 && (
+          {warnings.length > 0 && (
             <ul className="planner-warnings">
-              {result.plan.warnings.map((w) => (
+              {warnings.map((w) => (
                 <li key={w}>
                   <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
                   <span>{w}</span>

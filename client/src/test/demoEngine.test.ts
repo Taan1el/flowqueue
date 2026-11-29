@@ -143,6 +143,9 @@ describe('DemoEngine', () => {
       expect(after.jobs_created).toBe(before.jobs_created + 1);
       expect(after.finished_runs).toBeGreaterThan(before.finished_runs);
       expect(after.avg_run_ms).toBeGreaterThan(0);
+      expect(after.busiest_minute_jobs).toBeGreaterThanOrEqual(1);
+      expect(after.busiest_minute_jobs).toBeLessThanOrEqual(after.jobs_created);
+      expect(Number.isNaN(Date.parse(after.busiest_minute_start ?? ''))).toBe(false);
       await expect(engine.getQueueProfile('missing')).rejects.toThrow('Queue not found');
       await expect(engine.getQueueProfile(notifications.id, 2)).rejects.toThrow(/window_minutes/);
     });

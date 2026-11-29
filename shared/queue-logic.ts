@@ -304,8 +304,9 @@ export interface ProfileAttempt {
 
 /**
  * What one queue did in the `windowMinutes` before `now`: arrivals by
- * created_at, and finished runs (completed or failed) by finished_at. Runs still
- * processing are left out. Callers pass only the queue's own jobs and attempts.
+ * created_at (in total and in the busiest minute), and finished runs (completed
+ * or failed) by finished_at. Runs still processing are left out. Callers pass
+ * only the queue's own jobs and attempts.
  */
 export function computeQueueProfile(
   queueId: string,
@@ -327,7 +328,20 @@ export function computeQueueProfile(
   const until = now.toISOString();
   const inWindow = (at: string | null | undefined) => typeof at === 'string' && at >= since && at <= until;
 
-  const jobsCreated = jobs.filter((j) => inWindow(j.created_at)).length;
+  const nowMs = now.getTime();
+  const perMinute = new Array<number>(windowMinutes).fill(0);
+  let jobsCreated = 0;
+  for (const job of jobs) {
+    if (!inWindow(job.created_at)) continue;
+    jobsCreated += 1;
+    // Minute 0 is the last 60 seconds; a job exactly at the window start joins the oldest minute.
+    const minute = Math.min(windowMinutes - 1, Math.floor((nowMs - Date.parse(job.created_at)) / 60_000));
+    if (minute >= 0) perMinute[minute] += 1;
+  }
+  let busiest = -1;
+  for (let minute = windowMinutes - 1; minute >= 0; minute -= 1) {
+    if (perMinute[minute] > 0 && (busiest === -1 || perMinute[minute] > perMinute[busiest])) busiest = minute;
+  }
 
   let finished = 0;
   let failed = 0;
@@ -349,6 +363,8 @@ export function computeQueueProfile(
     window_minutes: windowMinutes,
     jobs_created: jobsCreated,
     jobs_per_minute: Math.round((jobsCreated / windowMinutes) * 100) / 100,
+    busiest_minute_jobs: busiest === -1 ? 0 : perMinute[busiest],
+    busiest_minute_start: busiest === -1 ? null : new Date(nowMs - (busiest + 1) * 60_000).toISOString(),
     finished_runs: finished,
     failed_runs: failed,
     failed_run_share: finished > 0 ? Math.round((failed / finished) * 10000) / 10000 : null,

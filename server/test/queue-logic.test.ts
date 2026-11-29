@@ -300,6 +300,8 @@ describe('computeQueueProfile', () => {
       window_minutes: 60,
       jobs_created: 3,
       jobs_per_minute: 0.05,
+      busiest_minute_jobs: 1,
+      busiest_minute_start: at(60),
       finished_runs: 3,
       failed_runs: 1,
       failed_run_share: 0.3333,
@@ -310,6 +312,20 @@ describe('computeQueueProfile', () => {
   it('leaves the share and run time empty when nothing finished', () => {
     const profile = computeQueueProfile('q', [{ created_at: at(3) }], [], now, 5);
     expect(profile).toMatchObject({ jobs_created: 1, jobs_per_minute: 0.2, finished_runs: 0, failed_run_share: null, avg_run_ms: null });
+  });
+
+  it('finds the busiest minute counted back from now', () => {
+    const seconds = (s: number) => new Date(now.getTime() - s * 1000).toISOString();
+    // Three jobs between 120 s and 179.999 s ago share minute 2; 59 s and 60 s ago fall in minutes 0 and 1.
+    const jobs = [seconds(59), seconds(60), seconds(120), seconds(150), seconds(179.999), seconds(600)];
+    const profile = computeQueueProfile('q', jobs.map((created_at) => ({ created_at })), [], now, 10);
+    expect(profile).toMatchObject({ jobs_created: 6, jobs_per_minute: 0.6, busiest_minute_jobs: 3, busiest_minute_start: at(3) });
+  });
+
+  it('picks the earliest minute on a tie and leaves the start empty when nothing arrived', () => {
+    const tie = computeQueueProfile('q', [{ created_at: at(0.5) }, { created_at: at(4.5) }], [], now, 5);
+    expect(tie).toMatchObject({ busiest_minute_jobs: 1, busiest_minute_start: at(5) });
+    expect(computeQueueProfile('q', [], [], now)).toMatchObject({ busiest_minute_jobs: 0, busiest_minute_start: null });
   });
 
   it('reports a queue whose runs all fail', () => {

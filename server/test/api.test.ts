@@ -81,7 +81,18 @@ describe('API and worker integration', () => {
       const before = (await request(ctx.app).get(`/api/queues/${notifications.id}/profile`)).body.data;
       expect(before).toMatchObject({ queue_id: notifications.id, window_minutes: 60 });
       expect(Object.keys(before).sort()).toEqual(
-        ['avg_run_ms', 'failed_run_share', 'failed_runs', 'finished_runs', 'jobs_created', 'jobs_per_minute', 'queue_id', 'window_minutes']
+        [
+          'avg_run_ms',
+          'busiest_minute_jobs',
+          'busiest_minute_start',
+          'failed_run_share',
+          'failed_runs',
+          'finished_runs',
+          'jobs_created',
+          'jobs_per_minute',
+          'queue_id',
+          'window_minutes',
+        ]
       );
 
       await request(ctx.app).post('/api/jobs').send({ queue_name: 'notifications', name: 'send_email' });
@@ -93,6 +104,9 @@ describe('API and worker integration', () => {
       expect(res.body.data.jobs_created).toBeGreaterThanOrEqual(1);
       expect(res.body.data.finished_runs).toBeGreaterThanOrEqual(1);
       expect(res.body.data.avg_run_ms).not.toBeNull();
+      expect(res.body.data.busiest_minute_jobs).toBeGreaterThanOrEqual(1);
+      expect(res.body.data.busiest_minute_jobs).toBeLessThanOrEqual(res.body.data.jobs_created);
+      expect(Date.parse(res.body.data.busiest_minute_start)).not.toBeNaN();
       const hour = (await request(ctx.app).get(`/api/queues/${notifications.id}/profile`)).body.data;
       expect(hour.jobs_created).toBe(before.jobs_created + 1);
       expect(hour.finished_runs).toBe(before.finished_runs + 1);
@@ -106,6 +120,8 @@ describe('API and worker integration', () => {
         window_minutes: 60,
         jobs_created: 0,
         jobs_per_minute: 0,
+        busiest_minute_jobs: 0,
+        busiest_minute_start: null,
         finished_runs: 0,
         failed_runs: 0,
         failed_run_share: null,

@@ -74,6 +74,8 @@ describe('accessibility', () => {
       window_minutes: 60,
       jobs_created: 12,
       jobs_per_minute: 0.2,
+      busiest_minute_jobs: 4,
+      busiest_minute_start: '2026-11-29T10:41:00.000Z',
       finished_runs: 10,
       failed_runs: 2,
       failed_run_share: 0.2,

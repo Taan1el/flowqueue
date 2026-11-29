@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { App } from '../App.js';
 import { api } from '../services/api.js';
-import { measuredValues, profileSummary, roundSmall, scheduleCsv } from '../components/Planner.js';
+import { burstRate, measuredValues, profileSummary, roundSmall, scheduleCsv } from '../components/Planner.js';
 import type { QueueProfile } from '../../../shared/types.js';
 import { planRetrySchedule } from '../../../shared/queue-logic.js';
 import { formatSeconds, formatSecondsRange } from '../utils/format.js';
@@ -49,6 +49,8 @@ const quiet: QueueProfile = {
   window_minutes: 60,
   jobs_created: 0,
   jobs_per_minute: 0,
+  busiest_minute_jobs: 0,
+  busiest_minute_start: null,
   finished_runs: 0,
   failed_runs: 0,
   failed_run_share: null,
@@ -58,6 +60,8 @@ const busy: QueueProfile = {
   ...quiet,
   jobs_created: 12,
   jobs_per_minute: 0.2,
+  busiest_minute_jobs: 4,
+  busiest_minute_start: '2026-11-29T10:41:00.000Z',
   finished_runs: 10,
   failed_runs: 2,
   failed_run_share: 0.2,
@@ -200,7 +204,7 @@ describe('planner traffic from the measured profile', () => {
     const panel = await openPlanner();
     expect(
       await within(panel).findByText(
-        'Measured on notifications over the last hour: 12 jobs created (0.2 per minute), 10 finished runs, 2 failed (20%), 1.4 s average run.'
+        'Measured on notifications over the last hour: 12 jobs created (0.2 per minute, busiest minute 4 jobs), 10 finished runs, 2 failed (20%), 1.4 s average run.'
       )
     ).toBeInTheDocument();
     expect(api.getQueueProfile).toHaveBeenCalledWith('q-1');
@@ -263,17 +267,60 @@ describe('planner traffic from the measured profile', () => {
     const json = JSON.parse(await readBlob(blobs[0]));
     expect(json.measured).toEqual(busy);
     expect(json.traffic).toEqual({ jobs_per_minute: 0.2, run_seconds: 1.4, failed_run_share: 0.2 });
+    expect(json.result.busiest_minute).toMatchObject({ jobs_per_minute: 4, capacity_for_80_percent: 1 });
+    expect(json.result.busiest_minute.busy_slots).toBeCloseTo(0.1157, 4);
     click.mockRestore();
   });
 
   it('shows light measured traffic as a small value instead of zero', async () => {
-    vi.mocked(api.getQueueProfile).mockResolvedValue({ ...busy, jobs_created: 3, jobs_per_minute: 0.05, avg_run_ms: 674, failed_run_share: 0 });
+    vi.mocked(api.getQueueProfile).mockResolvedValue({ ...busy, jobs_created: 3, jobs_per_minute: 0.05, busiest_minute_jobs: 1, avg_run_ms: 674, failed_run_share: 0 });
     const panel = await openPlanner();
     expect(await within(panel).findByText('< 0.01 of 5 (< 0.1%)')).toBeInTheDocument();
     expect(roundSmall(0, 2)).toBe('0');
     expect(roundSmall(0.004, 2)).toBe('< 0.01');
     expect(roundSmall(0.006, 2)).toBe('0.01');
     expect(roundSmall(0.04, 1)).toBe('< 0.1');
+  });
+
+  it('shows the busiest minute against the capacity and can size for it', async () => {
+    vi.mocked(api.getQueueProfile).mockResolvedValue(busy);
+    const panel = await openPlanner();
+    await within(panel).findByText(/Measured on notifications/);
+    // 4 jobs in a minute, 1.24 runs per job, 1.4 s runs: 0.12 slots busy.
+    expect(within(panel).getByText('In the busiest measured minute (4 jobs)')).toBeInTheDocument();
+    expect(within(panel).getByText('0.12 of 5 slots in use (2.3%), 1 slot for 80% use')).toBeInTheDocument();
+    const size = within(panel).getByRole('button', { name: 'Size for the busiest minute' });
+    const restore = within(panel).getByRole('button', { name: 'Use measured values' });
+    fireEvent.click(size);
+    expect(field('Jobs per minute').value).toBe('4');
+    expect(size).toBeDisabled();
+    expect(within(panel).queryByText(/In the busiest measured minute/)).not.toBeInTheDocument();
+    fireEvent.click(restore);
+    expect(field('Jobs per minute').value).toBe('0.2');
+    expect(size).toBeEnabled();
+  });
+
+  it('warns when the busiest minute outruns a capacity the average fits in', async () => {
+    vi.mocked(api.getQueueProfile).mockResolvedValue({ ...busy, busiest_minute_jobs: 300 });
+    const panel = await openPlanner();
+    expect(await within(panel).findByText('8.68 of 5 slots in use (173.6%), 11 slots for 80% use')).toBeInTheDocument();
+    expect(within(panel).getByText(/a backlog builds during bursts like it/)).toBeInTheDocument();
+    expect(within(panel).queryByText(/grows without limit/)).not.toBeInTheDocument();
+    fireEvent.change(field('Capacity (slots)'), { target: { value: '9' } });
+    expect(within(panel).getByText(/busiest measured minute uses more than 80% of the slots/)).toBeInTheDocument();
+    fireEvent.change(field('Capacity (slots)'), { target: { value: '11' } });
+    expect(within(panel).queryByText(/busiest measured minute uses more than 80%/)).not.toBeInTheDocument();
+  });
+
+  it('leaves out the busiest minute when it is not above the average', async () => {
+    expect(burstRate(quiet)).toBeNull();
+    expect(burstRate({ ...busy, jobs_per_minute: 1, busiest_minute_jobs: 1 })).toBeNull();
+    expect(burstRate(busy)).toBe(4);
+    vi.mocked(api.getQueueProfile).mockResolvedValue({ ...busy, jobs_per_minute: 1, busiest_minute_jobs: 1 });
+    const panel = await openPlanner();
+    await within(panel).findByText(/Measured on notifications/);
+    expect(within(panel).queryByRole('button', { name: 'Size for the busiest minute' })).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/In the busiest measured minute/)).not.toBeInTheDocument();
   });
 
   it('only fills the fields the profile has data for', () => {
@@ -285,8 +332,8 @@ describe('planner traffic from the measured profile', () => {
       runSeconds: '1.234',
       failurePercent: '33.3',
     });
-    expect(profileSummary({ ...quiet, jobs_created: 4, jobs_per_minute: 0.8, window_minutes: 5 }, 'billing')).toBe(
-      'Measured on billing over the last 5 minutes: 4 jobs created (0.8 per minute), no finished runs.'
+    expect(profileSummary({ ...quiet, jobs_created: 4, jobs_per_minute: 0.8, busiest_minute_jobs: 3, window_minutes: 5 }, 'billing')).toBe(
+      'Measured on billing over the last 5 minutes: 4 jobs created (0.8 per minute, busiest minute 3 jobs), no finished runs.'
     );
   });
 });

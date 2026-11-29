@@ -279,31 +279,35 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
             `Could not load measured traffic (${profile.message}), so traffic below uses example values.`}
           {profile.state === 'ready' && profileSummary(profile.data, queue.name)}
         </p>
-        {measuredEntries.length > 0 && (
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={usingMeasured}
-            onClick={() => {
-              setFeedback(null);
-              setValues((prev) => ({ ...prev, ...measured }));
-            }}
-          >
-            Use measured values
-          </button>
-        )}
-        {burst !== null && (
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={Number(values.arrivals) === burst}
-            onClick={() => {
-              setFeedback(null);
-              setValues((prev) => ({ ...prev, arrivals: String(burst) }));
-            }}
-          >
-            Size for the busiest minute
-          </button>
+        {(measuredEntries.length > 0 || burst !== null) && (
+          <div className="planner-measured-actions">
+            {measuredEntries.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={usingMeasured}
+                onClick={() => {
+                  setFeedback(null);
+                  setValues((prev) => ({ ...prev, ...measured }));
+                }}
+              >
+                Use measured values
+              </button>
+            )}
+            {burst !== null && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={Number(values.arrivals) === burst}
+                onClick={() => {
+                  setFeedback(null);
+                  setValues((prev) => ({ ...prev, arrivals: String(burst) }));
+                }}
+              >
+                Size for the busiest minute
+              </button>
+            )}
+          </div>
         )}
       </div>
 

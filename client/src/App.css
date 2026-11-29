@@ -1204,8 +1204,11 @@ textarea {
   margin: 0;
 }
 
-.planner-measured .btn {
+.planner-measured-actions {
+  display: flex;
   flex: none;
+  flex-direction: column;
+  gap: 0.5rem;
 }
 
 .planner-facts {

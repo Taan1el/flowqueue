@@ -388,6 +388,16 @@ describe('planner traffic from the measured profile', () => {
     expect(field('Run time (s)').value).toBe('0.9');
   });
 
+  it('plans a slow day from its small rate instead of zero', async () => {
+    const day: QueueProfile = { ...busy, window_minutes: 1440, jobs_created: 3, jobs_per_minute: 0.0021, busiest_minute_jobs: 1 };
+    vi.mocked(api.getQueueProfile).mockImplementation(async (_id, minutes) => (minutes === 1440 ? day : busy));
+    const panel = await openPlanner();
+    await within(panel).findByText(/over the last hour/);
+    fireEvent.click(within(panel).getByRole('button', { name: '24 hours' }));
+    expect(await within(panel).findByText(/over the last 24 hours: 3 jobs created \(0\.0021 per minute, busiest minute 1 job\)/)).toBeInTheDocument();
+    expect(field('Jobs per minute').value).toBe('0.0021');
+  });
+
   it('names the window in words', () => {
     expect(windowText(15)).toBe('the last 15 minutes');
     expect(windowText(60)).toBe('the last hour');

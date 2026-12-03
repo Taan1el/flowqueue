@@ -362,7 +362,8 @@ export function computeQueueProfile(
     queue_id: queueId,
     window_minutes: windowMinutes,
     jobs_created: jobsCreated,
-    jobs_per_minute: Math.round((jobsCreated / windowMinutes) * 100) / 100,
+    // Four decimals, so a few jobs over a day (3 in 1440 minutes is 0.0021) do not round to zero.
+    jobs_per_minute: Math.round((jobsCreated / windowMinutes) * 10_000) / 10_000,
     busiest_minute_jobs: busiest === -1 ? 0 : perMinute[busiest],
     busiest_minute_start: busiest === -1 ? null : new Date(nowMs - (busiest + 1) * 60_000).toISOString(),
     finished_runs: finished,

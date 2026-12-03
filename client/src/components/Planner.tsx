@@ -75,7 +75,7 @@ export const PROFILE_WINDOWS: { minutes: number; label: string }[] = [
 /** Planner values taken from a measured profile; fields without data are left out. */
 export function measuredValues(profile: QueueProfile): Partial<Record<TrafficField, string>> {
   const out: Partial<Record<TrafficField, string>> = {};
-  if (profile.jobs_created > 0) out.arrivals = round(profile.jobs_per_minute, 2);
+  if (profile.jobs_created > 0) out.arrivals = round(profile.jobs_per_minute, 4);
   if (profile.avg_run_ms !== null && profile.avg_run_ms > 0) out.runSeconds = round(profile.avg_run_ms / 1000, 3);
   if (profile.failed_run_share !== null) out.failurePercent = round(profile.failed_run_share * 100, 1);
   return out;
@@ -93,7 +93,7 @@ export function profileSummary(profile: QueueProfile, queueName: string): string
     return `Nothing ran on ${queueName} in ${when}, so traffic below uses example values.`;
   }
   const parts = [
-    `${formatCount(profile.jobs_created, 'job')} created (${round(profile.jobs_per_minute, 2)} per minute${
+    `${formatCount(profile.jobs_created, 'job')} created (${round(profile.jobs_per_minute, 4)} per minute${
       profile.jobs_created > 0 ? `, busiest minute ${formatCount(profile.busiest_minute_jobs, 'job')}` : ''
     })`,
   ];

@@ -314,6 +314,12 @@ describe('computeQueueProfile', () => {
     expect(profile).toMatchObject({ jobs_created: 1, jobs_per_minute: 0.2, finished_runs: 0, failed_run_share: null, avg_run_ms: null });
   });
 
+  it('keeps a slow day above zero jobs per minute', () => {
+    const jobs = [at(30), at(600), at(1200)].map((created_at) => ({ created_at }));
+    expect(computeQueueProfile('q', jobs, [], now, 1440)).toMatchObject({ jobs_created: 3, jobs_per_minute: 0.0021 });
+    expect(computeQueueProfile('q', [{ created_at: at(5) }], [], now, 1440).jobs_per_minute).toBe(0.0007);
+  });
+
   it('finds the busiest minute counted back from now', () => {
     const seconds = (s: number) => new Date(now.getTime() - s * 1000).toISOString();
     // Three jobs between 120 s and 179.999 s ago share minute 2; 59 s and 60 s ago fall in minutes 0 and 1.

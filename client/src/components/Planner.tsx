@@ -61,6 +61,17 @@ const perHour = (count: number) => {
 
 type TrafficField = 'arrivals' | 'runSeconds' | 'failurePercent';
 
+/** Traffic used when the queue has no measurement for a field. */
+const EXAMPLE_TRAFFIC: Record<TrafficField, string> = { arrivals: '30', runSeconds: '2', failurePercent: '10' };
+const TRAFFIC_FIELDS = Object.keys(EXAMPLE_TRAFFIC) as TrafficField[];
+
+/** Measurement windows offered in the planner, in minutes. */
+export const PROFILE_WINDOWS: { minutes: number; label: string }[] = [
+  { minutes: 15, label: '15 min' },
+  { minutes: 60, label: '1 hour' },
+  { minutes: 1440, label: '24 hours' },
+];
+
 /** Planner values taken from a measured profile; fields without data are left out. */
 export function measuredValues(profile: QueueProfile): Partial<Record<TrafficField, string>> {
   const out: Partial<Record<TrafficField, string>> = {};
@@ -70,7 +81,11 @@ export function measuredValues(profile: QueueProfile): Partial<Record<TrafficFie
   return out;
 }
 
-const windowText = (minutes: number) => (minutes === 60 ? 'the last hour' : `the last ${formatCount(minutes, 'minute')}`);
+export const windowText = (minutes: number) => {
+  if (minutes === 60) return 'the last hour';
+  if (minutes % 60 === 0) return `the last ${formatCount(minutes / 60, 'hour')}`;
+  return `the last ${formatCount(minutes, 'minute')}`;
+};
 
 export function profileSummary(profile: QueueProfile, queueName: string): string {
   const when = windowText(profile.window_minutes);
@@ -111,9 +126,7 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
     concurrency: String(queue?.concurrency ?? 5),
     maxRuns: String(queue?.max_retries ?? 3),
     backoff: String(queue?.backoff_base_sec ?? 2),
-    arrivals: '30',
-    runSeconds: '2',
-    failurePercent: '10',
+    ...EXAMPLE_TRAFFIC,
     lease: '60',
     pollMs: '1000',
     batchSize: '5',
@@ -123,6 +136,7 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
   const [profile, setProfile] = useState<
     { state: 'loading' } | { state: 'ready'; data: QueueProfile } | { state: 'error'; message: string }
   >({ state: 'loading' });
+  const [windowMinutes, setWindowMinutes] = useState(60);
   const queueId = queue?.id;
   // Fields the person has typed in; a profile that arrives later leaves them alone.
   const edited = useRef(new Set<FieldId>());
@@ -132,11 +146,14 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
     let live = true;
     (async () => {
       try {
-        const data = await api.getQueueProfile(queueId);
+        const data = await api.getQueueProfile(queueId, windowMinutes);
         if (!live) return;
         setProfile({ state: 'ready', data });
-        // Prefill traffic from what the queue did, except fields already typed in.
-        const fill = Object.entries(measuredValues(data)).filter(([id]) => !edited.current.has(id as FieldId));
+        // Prefill traffic from what the queue did, except fields already typed in. A field the
+        // window has no data for goes back to its example value, so a shorter window never
+        // leaves numbers from the previous one behind.
+        const found = measuredValues(data);
+        const fill = TRAFFIC_FIELDS.filter((id) => !edited.current.has(id)).map((id) => [id, found[id] ?? EXAMPLE_TRAFFIC[id]]);
         if (fill.length > 0) setValues((prev) => ({ ...prev, ...Object.fromEntries(fill) }));
       } catch (err) {
         if (live) setProfile({ state: 'error', message: err instanceof Error ? err.message : String(err) });
@@ -145,7 +162,7 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
     return () => {
       live = false;
     };
-  }, [queueId]);
+  }, [queueId, windowMinutes]);
 
   const burst = profile.state === 'ready' ? burstRate(profile.data) : null;
 
@@ -197,6 +214,13 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
     edited.current.add(id);
     setFeedback(null);
     setValues((prev) => ({ ...prev, [id]: value }));
+  };
+
+  const chooseWindow = (minutes: number) => {
+    if (minutes === windowMinutes) return;
+    setFeedback(null);
+    setProfile({ state: 'loading' });
+    setWindowMinutes(minutes);
   };
 
   const apply = async () => {
@@ -272,9 +296,20 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
         save.
       </p>
 
+      <fieldset className="planner-window">
+        <legend className="field-label">Measure traffic over</legend>
+        <div className="segmented">
+          {PROFILE_WINDOWS.map((w) => (
+            <button key={w.minutes} type="button" aria-pressed={windowMinutes === w.minutes} onClick={() => chooseWindow(w.minutes)}>
+              {w.label}
+            </button>
+          ))}
+        </div>
+      </fieldset>
+
       <div className="planner-measured">
         <p className="section-note" role="status">
-          {profile.state === 'loading' && `Loading what ${queue.name} did in the last hour.`}
+          {profile.state === 'loading' && `Loading what ${queue.name} did in ${windowText(windowMinutes)}.`}
           {profile.state === 'error' &&
             `Could not load measured traffic (${profile.message}), so traffic below uses example values.`}
           {profile.state === 'ready' && profileSummary(profile.data, queue.name)}
@@ -288,6 +323,8 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
                 disabled={usingMeasured}
                 onClick={() => {
                   setFeedback(null);
+                  // Back on measured values, so a different window may refill these fields.
+                  for (const [id] of measuredEntries) edited.current.delete(id);
                   setValues((prev) => ({ ...prev, ...measured }));
                 }}
               >

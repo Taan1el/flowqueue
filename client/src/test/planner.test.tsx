@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { App } from '../App.js';
 import { api } from '../services/api.js';
-import { burstRate, measuredValues, profileSummary, roundSmall, scheduleCsv } from '../components/Planner.js';
+import { burstRate, measuredValues, profileSummary, roundSmall, scheduleCsv, windowText } from '../components/Planner.js';
 import type { QueueProfile } from '../../../shared/types.js';
 import { planRetrySchedule } from '../../../shared/queue-logic.js';
 import { formatSeconds, formatSecondsRange } from '../utils/format.js';
@@ -207,7 +207,8 @@ describe('planner traffic from the measured profile', () => {
         'Measured on notifications over the last hour: 12 jobs created (0.2 per minute, busiest minute 4 jobs), 10 finished runs, 2 failed (20%), 1.4 s average run.'
       )
     ).toBeInTheDocument();
-    expect(api.getQueueProfile).toHaveBeenCalledWith('q-1');
+    expect(api.getQueueProfile).toHaveBeenCalledWith('q-1', 60);
+    expect(within(panel).getByRole('button', { name: '1 hour' })).toHaveAttribute('aria-pressed', 'true');
     expect(field('Jobs per minute').value).toBe('0.2');
     expect(field('Run time (s)').value).toBe('1.4');
     expect(field('Failed runs (%)').value).toBe('20');
@@ -321,6 +322,77 @@ describe('planner traffic from the measured profile', () => {
     await within(panel).findByText(/Measured on notifications/);
     expect(within(panel).queryByRole('button', { name: 'Size for the busiest minute' })).not.toBeInTheDocument();
     expect(within(panel).queryByText(/In the busiest measured minute/)).not.toBeInTheDocument();
+  });
+
+  it('measures over the window the person picks', async () => {
+    const day: QueueProfile = { ...busy, window_minutes: 1440, jobs_created: 2880, jobs_per_minute: 2, busiest_minute_jobs: 9, avg_run_ms: 800, failed_run_share: 0.05 };
+    vi.mocked(api.getQueueProfile).mockImplementation(async (_id, minutes) => (minutes === 1440 ? day : busy));
+    const panel = await openPlanner();
+    await within(panel).findByText(/over the last hour/);
+    fireEvent.click(within(panel).getByRole('button', { name: '24 hours' }));
+    expect(within(panel).getByRole('button', { name: '24 hours' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(panel).getByRole('button', { name: '1 hour' })).toHaveAttribute('aria-pressed', 'false');
+    expect(within(panel).getByText('Loading what notifications did in the last 24 hours.')).toBeInTheDocument();
+    expect(
+      await within(panel).findByText(
+        'Measured on notifications over the last 24 hours: 2880 jobs created (2 per minute, busiest minute 9 jobs), 10 finished runs, 2 failed (5%), 0.8 s average run.'
+      )
+    ).toBeInTheDocument();
+    expect(api.getQueueProfile).toHaveBeenLastCalledWith('q-1', 1440);
+    expect(field('Jobs per minute').value).toBe('2');
+    expect(field('Run time (s)').value).toBe('0.8');
+    expect(field('Failed runs (%)').value).toBe('5');
+    expect(within(panel).getByText('In the busiest measured minute (9 jobs)')).toBeInTheDocument();
+  });
+
+  it('ignores a slow answer for a window that is no longer selected', async () => {
+    let resolveHour: (p: QueueProfile) => void = () => {};
+    const quarter: QueueProfile = { ...busy, window_minutes: 15, jobs_created: 30, jobs_per_minute: 2, busiest_minute_jobs: 5 };
+    vi.mocked(api.getQueueProfile).mockImplementation((_id, minutes) =>
+      minutes === 15 ? Promise.resolve(quarter) : new Promise((r) => (resolveHour = r))
+    );
+    const panel = await openPlanner();
+    fireEvent.click(within(panel).getByRole('button', { name: '15 min' }));
+    await within(panel).findByText(/over the last 15 minutes/);
+    resolveHour(busy);
+    await waitFor(() => expect(field('Jobs per minute').value).toBe('2'));
+    expect(within(panel).queryByText(/over the last hour/)).not.toBeInTheDocument();
+  });
+
+  it('goes back to example traffic for untouched fields when a window has no data', async () => {
+    vi.mocked(api.getQueueProfile).mockImplementation(async (_id, minutes) =>
+      minutes === 15 ? { ...quiet, window_minutes: 15 } : busy
+    );
+    const panel = await openPlanner();
+    await within(panel).findByText(/over the last hour/);
+    fireEvent.change(field('Run time (s)'), { target: { value: '7' } });
+    fireEvent.click(within(panel).getByRole('button', { name: '15 min' }));
+    expect(
+      await within(panel).findByText('Nothing ran on notifications in the last 15 minutes, so traffic below uses example values.')
+    ).toBeInTheDocument();
+    expect(field('Jobs per minute').value).toBe('30');
+    expect(field('Failed runs (%)').value).toBe('10');
+    expect(field('Run time (s)').value).toBe('7');
+    expect(within(panel).queryByRole('button', { name: 'Size for the busiest minute' })).not.toBeInTheDocument();
+  });
+
+  it('refills fields from a new window after the measured values were restored', async () => {
+    const day: QueueProfile = { ...busy, window_minutes: 1440, avg_run_ms: 900 };
+    vi.mocked(api.getQueueProfile).mockImplementation(async (_id, minutes) => (minutes === 1440 ? day : busy));
+    const panel = await openPlanner();
+    await within(panel).findByText(/over the last hour/);
+    fireEvent.change(field('Run time (s)'), { target: { value: '30' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Use measured values' }));
+    fireEvent.click(within(panel).getByRole('button', { name: '24 hours' }));
+    await within(panel).findByText(/over the last 24 hours/);
+    expect(field('Run time (s)').value).toBe('0.9');
+  });
+
+  it('names the window in words', () => {
+    expect(windowText(15)).toBe('the last 15 minutes');
+    expect(windowText(60)).toBe('the last hour');
+    expect(windowText(120)).toBe('the last 2 hours');
+    expect(windowText(1440)).toBe('the last 24 hours');
   });
 
   it('only fills the fields the profile has data for', () => {

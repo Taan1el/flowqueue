@@ -1188,6 +1188,18 @@ textarea {
 }
 
 /* What the queue measured, with the button that copies it into the fields. */
+.planner-window {
+  min-width: 0;
+  border: none;
+  padding: 0;
+  margin: 0 0 var(--step);
+}
+
+.planner-window legend {
+  padding: 0;
+  margin-bottom: 0.35rem;
+}
+
 .planner-measured {
   display: flex;
   flex-wrap: wrap;

@@ -11,11 +11,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `GET /api/queues/:id/profile` reports what a queue did over a trailing window (5 to 1440 minutes, default 60): jobs created per minute, finished and failed runs, the failed-run share and the average run time. The in-browser demo answers the same call from its own jobs.
 - The planner fills jobs per minute, run time and failed runs from the last hour of the selected queue, says what it measured, keeps any value typed before the numbers arrive, and has a "Use measured values" button to restore them. The exported plan includes the measured profile. Figures too small for their precision, such as slots in use under light traffic, read "< 0.01" instead of 0.
 - The queue profile also reports the busiest minute of the window (`busiest_minute_jobs` and `busiest_minute_start`, counted back from now). When that minute is above the average, the planner shows the slots in use and the capacity for 80% use at that rate, warns when the burst would outrun the capacity or push it past 80%, and has a "Size for the busiest minute" button that fills jobs per minute with it. The exported plan includes the busiest-minute result.
+- The planner can measure traffic over the last 15 minutes, hour or 24 hours. Switching the window reloads the profile and refills the traffic fields that were not typed in, and a field the new window has no data for goes back to its example value instead of keeping the previous window's number.
 - `planRetrySchedule` and `planCapacity` in `shared/queue-logic.ts`, built on the same backoff and dead-letter rules as the worker.
 - Automated accessibility tests for the queue tabs, jobs table, dead letters, webhooks and enqueue tabs, event log and job inspector, using axe with the WCAG 2 A and AA rules. Color contrast is skipped in jsdom and checked separately.
 - A test that checks every scrollable table, code block and the event log can be reached and named from the keyboard.
 
 ### Fixed
+- The queue profile reports jobs per minute with four decimals instead of two, so a few jobs over a long window (3 in 24 hours is 0.0021) no longer read as 0 per minute or prefill the planner with 0.
 - The jobs table, the attempts table and the payload, result and error blocks in the job inspector can now be scrolled with the keyboard on narrow screens, with a name for screen readers and the accent focus outline.
 
 ### Changed

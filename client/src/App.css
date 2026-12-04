@@ -1223,6 +1223,110 @@ textarea {
   gap: 0.5rem;
 }
 
+/* Arrivals over the measured window: one flat series in the accent, average as a dashed line. */
+.arrivals {
+  margin: 0 0 var(--step);
+}
+
+.arrivals-title {
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: 12px;
+  margin-bottom: 0.5rem;
+}
+
+.arrivals-plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.arrivals-scale {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+  text-align: right;
+  line-height: 1;
+}
+
+.arrivals-svg {
+  display: block;
+  width: 100%;
+  height: 96px;
+  overflow: visible;
+  touch-action: pan-y;
+}
+
+.arrivals-bar {
+  fill: var(--accent);
+}
+
+.arrivals-bar.is-shown {
+  fill: var(--ink);
+}
+
+.arrivals-baseline {
+  stroke: var(--rule-strong);
+  stroke-width: 1;
+}
+
+.arrivals-average {
+  stroke: var(--ink-2);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.arrivals-axis {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  margin: 0.25rem 0 0 1.5rem;
+}
+
+.arrivals-readout {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.5rem;
+}
+
+.arrivals-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--ink-2);
+}
+
+.arrivals-key-line {
+  display: inline-block;
+  width: 18px;
+  border-top: 1.5px dashed var(--ink-2);
+}
+
+.arrivals-details summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 13px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.arrivals-table {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
 .planner-facts {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));

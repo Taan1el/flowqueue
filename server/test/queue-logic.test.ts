@@ -298,10 +298,13 @@ describe('computeQueueProfile', () => {
     expect(computeQueueProfile('q', jobs, attempts, now)).toEqual({
       queue_id: 'q',
       window_minutes: 60,
+      measured_at: now.toISOString(),
       jobs_created: 3,
       jobs_per_minute: 0.05,
       busiest_minute_jobs: 1,
       busiest_minute_start: at(60),
+      // Oldest first: the job at the window start joins the first minute, 30 minutes ago the 30th, 1 minute ago the 59th.
+      arrivals_per_minute: Array.from({ length: 60 }, (_, i) => (i === 0 || i === 29 || i === 58 ? 1 : 0)),
       finished_runs: 3,
       failed_runs: 1,
       failed_run_share: 0.3333,
@@ -326,6 +329,19 @@ describe('computeQueueProfile', () => {
     const jobs = [seconds(59), seconds(60), seconds(120), seconds(150), seconds(179.999), seconds(600)];
     const profile = computeQueueProfile('q', jobs.map((created_at) => ({ created_at })), [], now, 10);
     expect(profile).toMatchObject({ jobs_created: 6, jobs_per_minute: 0.6, busiest_minute_jobs: 3, busiest_minute_start: at(3) });
+    // Oldest first, so minute 2 back from now is the third entry from the end.
+    expect(profile.arrivals_per_minute).toEqual([1, 0, 0, 0, 0, 0, 0, 3, 1, 1]);
+  });
+
+  it('returns one arrival count per minute of the window', () => {
+    for (const minutes of [5, 60, 1440]) {
+      const profile = computeQueueProfile('q', [], [], now, minutes);
+      expect(profile.arrivals_per_minute).toHaveLength(minutes);
+      expect(profile.arrivals_per_minute.every((n) => n === 0)).toBe(true);
+    }
+    const day = computeQueueProfile('q', [at(30), at(600), at(600.5), at(1200)].map((created_at) => ({ created_at })), [], now, 1440);
+    expect(day.arrivals_per_minute.reduce((a, b) => a + b, 0)).toBe(day.jobs_created);
+    expect(Math.max(...day.arrivals_per_minute)).toBe(day.busiest_minute_jobs);
   });
 
   it('picks the earliest minute on a tie and leaves the start empty when nothing arrived', () => {

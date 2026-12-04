@@ -8,6 +8,7 @@ import type { QueueProfile } from '../../../shared/types.js';
 import { formatSeconds, formatSecondsRange } from '../utils/format.js';
 import { formatCount } from '../utils/pluralize.js';
 import { downloadFile } from '../utils/download.js';
+import { ArrivalsChart } from './ArrivalsChart.js';
 
 interface PlannerProps {
   queue: QueueWithStats | undefined;
@@ -347,6 +348,10 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
           </div>
         )}
       </div>
+
+      {profile.state === 'ready' && profile.data.jobs_created > 0 && Array.isArray(profile.data.arrivals_per_minute) && (
+        <ArrivalsChart profile={profile.data} />
+      )}
 
       <div className="planner-grid">
         {FIELDS.map((f) => (

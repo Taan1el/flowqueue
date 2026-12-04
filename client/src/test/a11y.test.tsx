@@ -76,6 +76,8 @@ describe('accessibility', () => {
       jobs_per_minute: 0.2,
       busiest_minute_jobs: 4,
       busiest_minute_start: '2026-11-29T10:41:00.000Z',
+      measured_at: '2026-11-29T11:00:00.000Z',
+      arrivals_per_minute: Array.from({ length: 60 }, (_, i) => (i === 41 ? 4 : i % 8 === 0 ? 1 : 0)),
       finished_runs: 10,
       failed_runs: 2,
       failed_run_share: 0.2,

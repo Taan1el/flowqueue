@@ -82,6 +82,7 @@ describe('API and worker integration', () => {
       expect(before).toMatchObject({ queue_id: notifications.id, window_minutes: 60 });
       expect(Object.keys(before).sort()).toEqual(
         [
+          'arrivals_per_minute',
           'avg_run_ms',
           'busiest_minute_jobs',
           'busiest_minute_start',
@@ -90,6 +91,7 @@ describe('API and worker integration', () => {
           'finished_runs',
           'jobs_created',
           'jobs_per_minute',
+          'measured_at',
           'queue_id',
           'window_minutes',
         ]
@@ -107,6 +109,9 @@ describe('API and worker integration', () => {
       expect(res.body.data.busiest_minute_jobs).toBeGreaterThanOrEqual(1);
       expect(res.body.data.busiest_minute_jobs).toBeLessThanOrEqual(res.body.data.jobs_created);
       expect(Date.parse(res.body.data.busiest_minute_start)).not.toBeNaN();
+      expect(Date.parse(res.body.data.measured_at)).not.toBeNaN();
+      expect(res.body.data.arrivals_per_minute).toHaveLength(30);
+      expect(res.body.data.arrivals_per_minute.reduce((a: number, b: number) => a + b, 0)).toBe(res.body.data.jobs_created);
       const hour = (await request(ctx.app).get(`/api/queues/${notifications.id}/profile`)).body.data;
       expect(hour.jobs_created).toBe(before.jobs_created + 1);
       expect(hour.finished_runs).toBe(before.finished_runs + 1);
@@ -118,10 +123,12 @@ describe('API and worker integration', () => {
       expect(ctx.queueService.getProfile(queue.id, 60, later)).toEqual({
         queue_id: queue.id,
         window_minutes: 60,
+        measured_at: later.toISOString(),
         jobs_created: 0,
         jobs_per_minute: 0,
         busiest_minute_jobs: 0,
         busiest_minute_start: null,
+        arrivals_per_minute: new Array(60).fill(0),
         finished_runs: 0,
         failed_runs: 0,
         failed_run_share: null,

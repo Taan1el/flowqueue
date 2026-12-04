@@ -120,6 +120,8 @@ export interface ApiResponse<T> {
 export interface QueueProfile {
   queue_id: string;
   window_minutes: number;
+  /** End of the window: the moment the profile was measured. */
+  measured_at: string;
   /** Jobs created in the window. */
   jobs_created: number;
   jobs_per_minute: number;
@@ -130,6 +132,11 @@ export interface QueueProfile {
   busiest_minute_jobs: number;
   /** Start of that minute (the earliest one on a tie), or null when no job was created. */
   busiest_minute_start: string | null;
+  /**
+   * Jobs created in each minute of the window, oldest first, so the last entry
+   * is the 60 seconds before measured_at. Always window_minutes long.
+   */
+  arrivals_per_minute: number[];
   /** Runs that finished (completed or failed) in the window. */
   finished_runs: number;
   failed_runs: number;

@@ -6,6 +6,7 @@ import { burstRate, measuredValues, profileSummary, roundSmall, scheduleCsv, win
 import type { QueueProfile } from '../../../shared/types.js';
 import { planRetrySchedule } from '../../../shared/queue-logic.js';
 import { formatSeconds, formatSecondsRange } from '../utils/format.js';
+import { arrivalBars, barText, clock, clockFrom } from '../components/ArrivalsChart.js';
 
 vi.mock('../services/api.js', () => ({
   api: {
@@ -47,10 +48,12 @@ const readBlob = (blob: Blob) =>
 const quiet: QueueProfile = {
   queue_id: 'q-1',
   window_minutes: 60,
+  measured_at: '2026-11-29T11:00:00.000Z',
   jobs_created: 0,
   jobs_per_minute: 0,
   busiest_minute_jobs: 0,
   busiest_minute_start: null,
+  arrivals_per_minute: new Array(60).fill(0),
   finished_runs: 0,
   failed_runs: 0,
   failed_run_share: null,
@@ -62,6 +65,8 @@ const busy: QueueProfile = {
   jobs_per_minute: 0.2,
   busiest_minute_jobs: 4,
   busiest_minute_start: '2026-11-29T10:41:00.000Z',
+  // 4 jobs in the minute from 10:41, one each in eight other minutes: 12 in the hour.
+  arrivals_per_minute: Array.from({ length: 60 }, (_, i) => (i === 41 ? 4 : [10, 20, 30, 50, 55, 57, 58, 59].includes(i) ? 1 : 0)),
   finished_runs: 10,
   failed_runs: 2,
   failed_run_share: 0.2,
@@ -417,6 +422,87 @@ describe('planner traffic from the measured profile', () => {
     expect(profileSummary({ ...quiet, jobs_created: 4, jobs_per_minute: 0.8, busiest_minute_jobs: 3, window_minutes: 5 }, 'billing')).toBe(
       'Measured on billing over the last 5 minutes: 4 jobs created (0.8 per minute, busiest minute 3 jobs), no finished runs.'
     );
+  });
+});
+
+describe('arrivals chart', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getMetrics).mockResolvedValue({
+      total_enqueued: 0,
+      active_processing: 0,
+      completed_today: 0,
+      failed_today: 0,
+      dlq_count: 0,
+      avg_duration_ms: 0,
+      throughput_per_minute: 0,
+    });
+    vi.mocked(api.getQueues).mockResolvedValue(queues);
+    vi.mocked(api.listJobs).mockResolvedValue({ jobs: [], total: 0 });
+    vi.mocked(api.getWebhookSubscriptions).mockResolvedValue([]);
+    vi.mocked(api.getWebhookDeliveries).mockResolvedValue([]);
+  });
+
+  it('draws one bar per minute for an hour, oldest first', () => {
+    const { spanMinutes, bars } = arrivalBars(busy);
+    expect(spanMinutes).toBe(1);
+    expect(bars).toHaveLength(60);
+    expect(bars[0].start).toBe(Date.parse('2026-11-29T10:00:00.000Z'));
+    expect(bars[41]).toEqual({ start: Date.parse('2026-11-29T10:41:00.000Z'), minutes: 1, jobs: 4, peak: 4 });
+    expect(barText(bars[41], 1, Date.parse(busy.measured_at))).toBe(`${clock(bars[41].start)} to ${clock(bars[42].start)}: 4 jobs`);
+  });
+
+  it('groups a day into 24-minute spans that keep their busiest minute', () => {
+    const series = new Array(1440).fill(0);
+    series[0] = 2;
+    series[23] = 5;
+    series[24] = 1;
+    series[1439] = 3;
+    const { spanMinutes, bars } = arrivalBars({ arrivals_per_minute: series, measured_at: '2026-11-29T11:00:00.000Z' });
+    expect(spanMinutes).toBe(24);
+    expect(bars).toHaveLength(60);
+    expect(bars[0]).toMatchObject({ minutes: 24, jobs: 7, peak: 5 });
+    expect(bars[1]).toMatchObject({ jobs: 1, peak: 1 });
+    expect(bars[59]).toMatchObject({ jobs: 3, peak: 3, start: Date.parse('2026-11-29T10:36:00.000Z') });
+    const end = Date.parse('2026-11-29T11:00:00.000Z');
+    // A day starts at the same clock time the day before, so the first span reads "yesterday".
+    expect(barText(bars[0], 24, end)).toBe(`yesterday ${clock(bars[0].start)} to yesterday ${clock(bars[1].start)}: 7 jobs, busiest minute 5 jobs`);
+    expect(clockFrom(bars[59].start, end)).toBe(clock(bars[59].start));
+    // 15 minutes stay one bar per minute.
+    expect(arrivalBars({ arrivals_per_minute: new Array(15).fill(1), measured_at: '2026-11-29T11:00:00.000Z' }).bars).toHaveLength(15);
+  });
+
+  it('shows the measured arrivals with a table of every minute', async () => {
+    vi.mocked(api.getQueueProfile).mockResolvedValue(busy);
+    const panel = await openPlanner();
+    const chart = await within(panel).findByRole('img', { name: /^Jobs created per minute from/ });
+    expect(chart).toHaveAccessibleName(
+      `Jobs created per minute from ${clock(Date.parse('2026-11-29T10:00:00.000Z'))} to ${clock(Date.parse(busy.measured_at))}: ` +
+        `busiest minute 4 jobs at ${clock(Date.parse('2026-11-29T10:41:00.000Z'))}, average 0.2 per minute. The table below lists every bar.`
+    );
+    // Minutes without jobs draw no bar.
+    expect(chart.querySelectorAll('rect')).toHaveLength(9);
+    const table = within(panel).getByRole('region', { name: 'Jobs created over time' });
+    expect(within(table).getAllByRole('row')).toHaveLength(61);
+    expect(within(table).getByRole('columnheader', { name: 'Minute' })).toBeInTheDocument();
+    expect(within(table).queryByRole('columnheader', { name: 'Busiest minute' })).not.toBeInTheDocument();
+  });
+
+  it('labels a day by span and leaves the chart out when nothing was created', async () => {
+    const series = new Array(1440).fill(0);
+    series[700] = 6;
+    const day: QueueProfile = { ...busy, window_minutes: 1440, jobs_created: 6, jobs_per_minute: 0.0042, busiest_minute_jobs: 6, arrivals_per_minute: series };
+    vi.mocked(api.getQueueProfile).mockImplementation(async (_id, minutes) => (minutes === 1440 ? day : quiet));
+    const panel = await openPlanner();
+    await within(panel).findByText(/Nothing ran on notifications in the last hour/);
+    expect(within(panel).queryByRole('img', { name: /Jobs created/ })).not.toBeInTheDocument();
+
+    fireEvent.click(within(panel).getByRole('button', { name: '24 hours' }));
+    const chart = await within(panel).findByRole('img', { name: /^Busiest minute in each 24-minute span from/ });
+    expect(chart.querySelectorAll('rect')).toHaveLength(1);
+    const table = within(panel).getByRole('region', { name: 'Jobs created over time' });
+    expect(within(table).getAllByRole('row')).toHaveLength(61);
+    expect(within(table).getByRole('columnheader', { name: 'Busiest minute' })).toBeInTheDocument();
   });
 });
 

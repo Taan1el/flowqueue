@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, beforeEach } from 'vitest';
-import { DemoEngine, hmacSha256 } from '../demo/engine.js';
+import { DEMO_HISTORY, DemoEngine, hmacSha256 } from '../demo/engine.js';
 
 const T0 = Date.parse('2026-10-02T09:00:00.000Z');
 
@@ -21,14 +21,21 @@ describe('DemoEngine', () => {
   });
 
   describe('sample data', () => {
-    it('starts with four queues, twelve jobs and two dead letters', async () => {
+    it('starts with four queues, twelve hand-written jobs, a day of billing traffic and two dead letters', async () => {
       const queues = await engine.getQueues();
       expect(queues.map((q) => q.name)).toEqual(['billing-webhooks', 'data-sync', 'heavy-reports', 'notifications']);
       const { jobs, total } = await engine.listJobs();
-      expect(total).toBe(12);
-      expect(jobs).toHaveLength(12);
+      expect(total).toBe(585);
+      expect(jobs).toHaveLength(50);
+      // The hand-written jobs are the newest few and stay on the first page.
+      const ids = jobs.map((j) => j.id);
+      for (let n = 1; n <= 12; n++) expect(ids).toContain(`job_${String(n).padStart(4, '0')}`);
       expect((await engine.listJobs({ status: 'dlq' })).total).toBe(2);
       expect((await engine.listJobs({ status: 'processing' })).total).toBe(1);
+      expect((await engine.listJobs({ status: 'queued' })).total).toBe(3);
+      const others = queues.filter((q) => q.name !== 'billing-webhooks');
+      const otherTotals = await Promise.all(others.map((q) => engine.listJobs({ queue_id: q.id })));
+      expect(otherTotals.reduce((sum, r) => sum + r.total, 0)).toBe(9);
     });
 
     it('is identical for two engines started at the same moment', async () => {
@@ -132,6 +139,63 @@ describe('DemoEngine', () => {
     });
   });
 
+  describe('sample traffic', () => {
+    const billingProfile = async (e: DemoEngine, windowMinutes: number) => {
+      const billing = (await e.getQueues()).find((q) => q.name === DEMO_HISTORY.queue)!;
+      return e.getQueueProfile(billing.id, windowMinutes);
+    };
+    const minutesBefore = (at: number, minutes: number) => new Date(at - minutes * 60_000).toISOString();
+
+    it('makes the renewal burst the busiest minute of the last hour', async () => {
+      const hour = await billingProfile(engine, 60);
+      expect(hour.busiest_minute_jobs).toBe(22);
+      expect(hour.busiest_minute_start).toBe(minutesBefore(T0, 41));
+      expect(hour.arrivals_per_minute.slice(60 - 42, 60 - 39)).toEqual([9, 22, 14]);
+      expect(hour.jobs_per_minute).toBeGreaterThan(0.5);
+      expect(hour.failed_run_share).toBeGreaterThan(0);
+    });
+
+    it('makes the nightly billing run the busiest minute of the day', async () => {
+      const day = await billingProfile(engine, 1440);
+      expect(day.busiest_minute_jobs).toBe(31);
+      expect(day.busiest_minute_start).toBe(minutesBefore(T0, 7 * 60 - 1));
+      // Every billing job falls inside the day.
+      const billing = (await engine.getQueues()).find((q) => q.name === DEMO_HISTORY.queue)!;
+      expect(day.jobs_created).toBe((await engine.listJobs({ queue_id: billing.id })).total);
+    });
+
+    it('leaves the last minute to the hand-written jobs', async () => {
+      const recent = await billingProfile(engine, 15);
+      // Only the refund scheduled at start-up arrives in the last minute.
+      expect(recent.arrivals_per_minute.at(-1)).toBe(1);
+    });
+
+    it('keeps the same shape at a busy hour of the day', async () => {
+      const midday = Date.parse('2026-10-02T13:00:00.000Z');
+      const busy = new DemoEngine(() => midday);
+      const hour = await billingProfile(busy, 60);
+      expect(hour.busiest_minute_jobs).toBe(22);
+      expect(hour.busiest_minute_start).toBe(minutesBefore(midday, 41));
+      const { jobs } = await busy.listJobs({ status: 'dlq' });
+      expect(jobs).toHaveLength(2);
+      const firstPage = (await busy.listJobs()).jobs.map((j) => j.id);
+      expect(firstPage).toEqual(expect.arrayContaining(jobs.map((j) => j.id)));
+    });
+
+    it('retries rate-limited charges after the queue backoff', async () => {
+      const billing = (await engine.getQueues()).find((q) => q.name === DEMO_HISTORY.queue)!;
+      const retried = (await engine.listJobs({ queue_id: billing.id })).jobs.find((j) => j.attempts === 2)!;
+      const full = await engine.getJob(retried.id);
+      const [first, second] = full.attempts_list;
+      expect(full.status).toBe('completed');
+      expect(first).toMatchObject({ status: 'failed', error: expect.stringContaining('429') });
+      expect(second.status).toBe('completed');
+      const gap = Date.parse(second.started_at) - Date.parse(first.finished_at!);
+      expect(gap).toBe(billing.backoff_base_sec * 1000);
+      expect(Date.parse(second.finished_at!)).toBeLessThan(T0);
+    });
+  });
+
   describe('API surface', () => {
     it('measures a queue from its own jobs and runs', async () => {
       const notifications = (await engine.getQueues()).find((q) => q.name === 'notifications')!;
@@ -153,11 +217,10 @@ describe('DemoEngine', () => {
     it('applies the filters and the search', async () => {
       const queues = await engine.getQueues();
       const billing = queues.find((q) => q.name === 'billing-webhooks')!;
-      expect((await engine.listJobs({ queue_id: billing.id })).jobs.map((j) => j.name).sort()).toEqual([
-        'process_refund',
-        'reconcile_stripe_charge',
-        'reconcile_stripe_charge',
-      ]);
+      const billingJobs = await engine.listJobs({ queue_id: billing.id });
+      expect(billingJobs.total).toBe(576);
+      expect(new Set(billingJobs.jobs.map((j) => j.queue_name))).toEqual(new Set(['billing-webhooks']));
+      expect(new Set(billingJobs.jobs.map((j) => j.name))).toEqual(new Set(['process_refund', 'reconcile_stripe_charge']));
       expect((await engine.listJobs({ priority: 'high' })).jobs.every((j) => j.priority === 'high')).toBe(true);
       expect((await engine.listJobs({ search: 'WH_TALLINN' })).jobs.map((j) => j.name)).toEqual(['sync_erp_inventory']);
       expect((await engine.listJobs({ status: 'completed', search: 'email' })).total).toBe(3);
@@ -184,7 +247,7 @@ describe('DemoEngine', () => {
       const second = await engine.enqueueJob({ queue_name: 'notifications', name: 'b', idempotency_key: 'k1' });
       expect(second.duplicate).toBe(true);
       expect(second.job.id).toBe(first.job.id);
-      expect((await engine.listJobs()).total).toBe(13);
+      expect((await engine.listJobs()).total).toBe(586);
     });
 
     it('rejects an unknown queue and a missing name', async () => {
@@ -215,7 +278,7 @@ describe('DemoEngine', () => {
 
     it('reports metrics with the shared definitions', async () => {
       const m = await engine.getMetrics();
-      expect(m).toMatchObject({ total_enqueued: 3, active_processing: 1, dlq_count: 2, completed_today: 6, failed_today: 6 });
+      expect(m).toMatchObject({ total_enqueued: 3, active_processing: 1, dlq_count: 2, completed_today: 245, failed_today: 50 });
       expect(m.avg_duration_ms).toBeGreaterThan(0);
     });
 

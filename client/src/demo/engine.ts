@@ -50,6 +50,37 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/** Number of events in one interval of a Poisson process with the given mean. */
+function poisson(mean: number, rng: () => number): number {
+  const limit = Math.exp(-mean);
+  let k = 0;
+  let p = rng();
+  while (p > limit) {
+    k += 1;
+    p *= rng();
+  }
+  return k;
+}
+
+/**
+ * The day of finished billing-webhooks traffic the demo starts with, so the
+ * planner has a real shape to measure. Minutes are counted back from now.
+ */
+export const DEMO_HISTORY = {
+  queue: 'billing-webhooks',
+  minutes: 24 * 60,
+  /** Webhook arrivals per minute at night and at the midday (13:00 UTC) peak. */
+  nightPerMinute: 0.12,
+  peakPerMinute: 0.65,
+  /** A renewal burst that started 42 minutes ago, one count per minute. */
+  burst: { startMinutesAgo: 42, perMinute: [9, 22, 14] },
+  /** The nightly billing run, seven hours ago. */
+  billingRun: { startMinutesAgo: 7 * 60, perMinute: [12, 31, 26, 17, 8] },
+  /** Share of first runs Stripe rate-limits; each succeeds on its retry. */
+  rateLimitedShare: 0.03,
+  rateLimitedShareInBursts: 0.25,
+} as const;
+
 export async function hmacSha256(payload: string, secret: string): Promise<string> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) return 'sha256=unavailable-in-this-browser';
@@ -95,7 +126,8 @@ export class DemoEngine {
   // ---- seed data ---------------------------------------------------------
 
   private seed(): void {
-    const created = this.iso(-60 * 60_000);
+    // The queues are older than the day of history they carry.
+    const created = this.iso(-2 * 24 * 60 * 60_000);
     const queue = (name: string, concurrency: number, max_retries: number, backoff_base_sec: number): Queue => ({
       id: `queue_${name}`,
       name,
@@ -204,6 +236,80 @@ export class DemoEngine {
       payload: { warehouseId: 'wh_tartu_02', batchId: 'batch_911' },
     }, []);
     this.running.set(running.id, { finishAt: this.now() + 2500, startedAt: this.iso() });
+
+    this.seedHistory();
+  }
+
+  /**
+   * A day of finished charge webhooks on billing-webhooks. It uses its own
+   * generator, so it is the same on every load and leaves the worker's sequence
+   * alone. Nothing arrives in the last minute, and every run has finished.
+   */
+  private seedHistory(): void {
+    const h = DEMO_HISTORY;
+    const queue = this.queues.find((q) => q.name === h.queue)!;
+    const rng = mulberry32(20261206);
+    const nowMs = this.now();
+    const fixed = new Map<number, number>();
+    for (const { startMinutesAgo, perMinute } of [h.burst, h.billingRun]) {
+      perMinute.forEach((count, i) => fixed.set(startMinutesAgo - i, count));
+    }
+    const amounts = [900, 1900, 4900, 14900];
+    let n = 0;
+
+    for (let minutesAgo = h.minutes; minutesAgo >= 2; minutesAgo -= 1) {
+      // Bucket [minutesAgo, minutesAgo - 1) before now.
+      const minuteStart = nowMs - minutesAgo * 60_000;
+      const hour = new Date(minuteStart).getUTCHours() + new Date(minuteStart).getUTCMinutes() / 60;
+      const daylight = Math.max(0, Math.sin((Math.PI * (hour - 6)) / 14));
+      const mean = h.nightPerMinute + (h.peakPerMinute - h.nightPerMinute) * daylight;
+      const inBurst = fixed.has(minutesAgo);
+      const count = inBurst ? fixed.get(minutesAgo)! : poisson(mean, rng);
+
+      for (let k = 0; k < count; k += 1) {
+        n += 1;
+        const tag = (Math.imul(n, 2654435761) >>> 0).toString(36);
+        const refund = !inBurst && rng() < 0.05;
+        const amountCents = amounts[Math.floor(rng() * amounts.length)];
+        const chargeId = `ch_${tag}`;
+        const createdMs = minuteStart + 1 + Math.floor(rng() * 59_998);
+        const job = this.insertJob({
+          queue,
+          name: refund ? 'process_refund' : 'reconcile_stripe_charge',
+          priority: refund ? 'high' : 'normal',
+          payload: { chargeId, amountCents, currency: 'EUR' },
+          idempotency_key: `idem_charge_${chargeId}`,
+          max_retries: queue.max_retries,
+          status: 'completed',
+          createdAt: new Date(createdMs).toISOString(),
+        });
+
+        const runs: (string | null)[] =
+          rng() < (inBurst ? h.rateLimitedShareInBursts : h.rateLimitedShare)
+            ? ['HTTP 429 from Stripe API: rate limited, retry later', null]
+            : [null];
+        let startMs = createdMs + 50 + Math.floor(rng() * 350);
+        runs.forEach((error, i) => {
+          const duration = 300 + Math.floor(rng() * (inBurst ? 900 : 600));
+          const finishedMs = startMs + duration;
+          job.attempts_list.push({
+            id: this.nextId('att'),
+            job_id: job.id,
+            attempt_number: i + 1,
+            status: error ? 'failed' : 'completed',
+            worker_id: n % 2 === 0 ? 'worker_node_1' : 'worker_node_2',
+            started_at: new Date(startMs).toISOString(),
+            finished_at: new Date(finishedMs).toISOString(),
+            duration_ms: duration,
+            error,
+          });
+          job.attempts = i + 1;
+          job.updated_at = new Date(finishedMs).toISOString();
+          startMs = finishedMs + computeBackoffSeconds(queue.backoff_base_sec, i + 1) * 1000;
+        });
+        job.result = { reconciliationId: `rec_${tag}`, amount: amountCents, currency: 'EUR', status: 'cleared' };
+      }
+    }
   }
 
   private async seedDeliveries(): Promise<void> {

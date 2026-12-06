@@ -441,6 +441,25 @@ textarea {
   background-color: var(--surface);
 }
 
+/* A long job list scrolls inside its frame, so the tools under it stay close. */
+.jobs-scroll {
+  max-height: min(40rem, 72vh);
+  overflow-y: auto;
+}
+
+.jobs-scroll .data-table {
+  /* Separate borders let the header rule stay with the sticky header. */
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.jobs-scroll .data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(--surface);
+}
+
 .data-table {
   width: 100%;
   border-collapse: collapse;

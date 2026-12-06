@@ -181,7 +181,11 @@ export const App: React.FC = () => {
             <h2 className="rule-title" id="jobs-heading">
               Jobs
             </h2>
-            <p className="section-note">{`${formatCount(jobsTotal, 'job')} match the filters, newest first.`}</p>
+            <p className="section-note">
+              {jobsTotal > jobs.length
+                ? `${formatCount(jobsTotal, 'job')} match the filters. Showing the newest ${jobs.length}.`
+                : `${formatCount(jobsTotal, 'job')} ${jobsTotal === 1 ? 'matches' : 'match'} the filters, newest first.`}
+            </p>
             <JobsTable
               jobs={jobs}
               queues={queues}

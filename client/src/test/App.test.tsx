@@ -153,6 +153,24 @@ describe('FlowQueue dashboard', () => {
     expect(screen.getByText('2 jobs match the filters, newest first.')).toBeInTheDocument();
   });
 
+  it('says when the table holds only the newest of the matching jobs', async () => {
+    vi.mocked(api.listJobs).mockImplementation((async (q: Parameters<typeof api.listJobs>[0]) => {
+      const page = await (jobsFor as any)(q);
+      return q?.status === 'dlq' ? page : { ...page, total: 585 };
+    }) as any);
+    await renderLoaded();
+    expect(screen.getByText('585 jobs match the filters. Showing the newest 2.')).toBeInTheDocument();
+  });
+
+  it('agrees the verb with a single matching job', async () => {
+    vi.mocked(api.listJobs).mockImplementation((async (q: Parameters<typeof api.listJobs>[0]) => {
+      const page = await (jobsFor as any)(q);
+      return q?.status === 'dlq' ? page : { jobs: page.jobs.slice(0, 1), total: 1 };
+    }) as any);
+    render(<App />);
+    expect(await screen.findByText('1 job matches the filters, newest first.')).toBeInTheDocument();
+  });
+
   it('shows dead letters with their error and replays one', async () => {
     vi.mocked(api.retryJob).mockResolvedValue({ ...failing, status: 'queued' });
     await renderLoaded();

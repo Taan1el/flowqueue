@@ -38,6 +38,20 @@ describe('DemoEngine', () => {
       expect(otherTotals.reduce((sum, r) => sum + r.total, 0)).toBe(9);
     });
 
+    it('pages the job list with limit and offset like the API', async () => {
+      const all = (await engine.listJobs({ limit: 200 })).jobs;
+      expect(all).toHaveLength(200);
+      const second = await engine.listJobs({ offset: 50 });
+      expect(second.total).toBe(587);
+      expect(second.jobs.map((j) => j.id)).toEqual(all.slice(50, 100).map((j) => j.id));
+      const last = await engine.listJobs({ offset: 550 });
+      expect(last.jobs).toHaveLength(37);
+      expect((await engine.listJobs({ offset: 600 })).jobs).toEqual([]);
+      await expect(engine.listJobs({ limit: 0 })).rejects.toThrow('limit must be a whole number from 1 to 200');
+      await expect(engine.listJobs({ limit: 201 })).rejects.toThrow('limit must be a whole number from 1 to 200');
+      await expect(engine.listJobs({ offset: -1 })).rejects.toThrow(/^offset must be a whole number from 0/);
+    });
+
     it('is identical for two engines started at the same moment', async () => {
       const other = new DemoEngine(() => clock);
       expect(await other.listJobs()).toEqual(await engine.listJobs());

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+﻿import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import { App } from '../App.js';
 import { api } from '../services/api.js';
@@ -193,7 +193,7 @@ describe('FlowQueue dashboard', () => {
     fireEvent.change(screen.getByLabelText('Priority', { selector: '#filter-priority' }), { target: { value: 'high' } });
     fireEvent.change(screen.getByLabelText('Search'), { target: { value: ' erp ' } });
     await waitFor(() =>
-      expect(api.listJobs).toHaveBeenCalledWith({ queue_id: 'q-2', status: 'completed', priority: 'high', search: 'erp' })
+      expect(api.listJobs).toHaveBeenCalledWith({ queue_id: 'q-2', status: 'completed', priority: 'high', search: 'erp', limit: 50 })
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'All' }));

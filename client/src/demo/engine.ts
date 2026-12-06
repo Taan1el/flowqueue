@@ -551,8 +551,15 @@ export class DemoEngine {
     return { ...queue };
   }
 
-  async listJobs(params: { queue_id?: string; status?: JobStatus; priority?: JobPriority; search?: string } = {}): Promise<{ jobs: Job[]; total: number }> {
+  async listJobs(
+    params: { queue_id?: string; status?: JobStatus; priority?: JobPriority; search?: string; limit?: number; offset?: number } = {},
+  ): Promise<{ jobs: Job[]; total: number }> {
     await this.ready;
+    // Same bounds and messages as GET /api/jobs on the server.
+    const limit = params.limit ?? 50;
+    const offset = params.offset ?? 0;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error('limit must be a whole number from 1 to 200');
+    if (!Number.isInteger(offset) || offset < 0) throw new Error(`offset must be a whole number from 0 to ${Number.MAX_SAFE_INTEGER}`);
     const term = params.search?.toLowerCase();
     const matches = this.jobs
       .filter((j) => !params.queue_id || j.queue_id === params.queue_id)
@@ -560,7 +567,7 @@ export class DemoEngine {
       .filter((j) => !params.priority || j.priority === params.priority)
       .filter((j) => !term || j.name.toLowerCase().includes(term) || JSON.stringify(j.payload).toLowerCase().includes(term) || j.id.toLowerCase().includes(term))
       .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : a.id < b.id ? -1 : 1));
-    return { jobs: matches.slice(0, 50).map((j) => this.publicJob(j, false)), total: matches.length };
+    return { jobs: matches.slice(offset, offset + limit).map((j) => this.publicJob(j, false)), total: matches.length };
   }
 
   async getJob(id: string): Promise<DemoJob> {

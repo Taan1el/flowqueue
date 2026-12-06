@@ -1,5 +1,5 @@
-import React from 'react';
-import { RotateCcw } from 'lucide-react';
+import React, { useEffect, useRef } from 'react';
+import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
 import type { Job, JobPriority, JobStatus } from '../../../shared/types.js';
 import type { QueueWithStats } from '../services/index.js';
 import { StatusDot, STATUS_LABELS } from './StatusDot.js';
@@ -18,6 +18,12 @@ interface JobsTableProps {
   onSearchChange: (query: string) => void;
   onInspectJob: (jobId: string) => void;
   onReplayJob: (jobId: string) => void;
+  /** Position of the first row among all matching jobs, newest first. */
+  offset: number;
+  /** All jobs that match the filters, across every page. */
+  total: number;
+  pageSize: number;
+  onPageChange: (offset: number) => void;
 }
 
 const STATUS_FILTERS: (JobStatus | null)[] = [null, 'queued', 'processing', 'completed', 'dlq'];
@@ -35,125 +41,170 @@ export const JobsTable: React.FC<JobsTableProps> = ({
   onSearchChange,
   onInspectJob,
   onReplayJob,
-}) => (
-  <div>
-    <div className="toolbar">
-      <div className="field">
-        <label className="field-label" htmlFor="filter-queue">
-          Queue
-        </label>
-        <select id="filter-queue" value={selectedQueueId || ''} onChange={(e) => onSelectQueueId(e.target.value || null)}>
-          <option value="">All queues</option>
-          {queues.map((q) => (
-            <option key={q.id} value={q.id}>
-              {q.name}
-            </option>
+  offset,
+  total,
+  pageSize,
+  onPageChange,
+}) => {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const newerRef = useRef<HTMLButtonElement>(null);
+  const olderRef = useRef<HTMLButtonElement>(null);
+  const lastPageMove = useRef<'newer' | 'older' | null>(null);
+
+  const atNewest = offset === 0;
+  const atOldest = offset + pageSize >= total;
+
+  // A new page starts at its top row. If the button just used is now disabled
+  // (first or last page), move focus to the other one instead of losing it.
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    const moved = lastPageMove.current;
+    lastPageMove.current = null;
+    if (moved === 'older' && olderRef.current?.disabled) newerRef.current?.focus();
+    if (moved === 'newer' && newerRef.current?.disabled) olderRef.current?.focus();
+  }, [offset]);
+
+  const goTo = (direction: 'newer' | 'older') => {
+    lastPageMove.current = direction;
+    onPageChange(direction === 'older' ? offset + pageSize : Math.max(0, offset - pageSize));
+  };
+
+  return (
+    <div>
+      <div className="toolbar">
+        <div className="field">
+          <label className="field-label" htmlFor="filter-queue">
+            Queue
+          </label>
+          <select id="filter-queue" value={selectedQueueId || ''} onChange={(e) => onSelectQueueId(e.target.value || null)}>
+            <option value="">All queues</option>
+            {queues.map((q) => (
+              <option key={q.id} value={q.id}>
+                {q.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor="filter-priority">
+            Priority
+          </label>
+          <select
+            id="filter-priority"
+            value={priorityFilter || ''}
+            onChange={(e) => onSelectPriorityFilter((e.target.value as JobPriority) || null)}
+          >
+            <option value="">All priorities</option>
+            <option value="high">High</option>
+            <option value="normal">Normal</option>
+            <option value="low">Low</option>
+          </select>
+        </div>
+        <div className="field grow">
+          <label className="field-label" htmlFor="search-jobs">
+            Search
+          </label>
+          <input
+            id="search-jobs"
+            type="search"
+            placeholder="Job name, payload or id"
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="toolbar">
+        <fieldset className="segmented">
+          <legend className="sr-only">Filter jobs by status</legend>
+          {STATUS_FILTERS.map((s) => (
+            <button key={s || 'all'} type="button" aria-pressed={statusFilter === s} onClick={() => onSelectStatusFilter(s)}>
+              {s ? STATUS_LABELS[s] : 'All'}
+            </button>
           ))}
-        </select>
+        </fieldset>
       </div>
-      <div className="field">
-        <label className="field-label" htmlFor="filter-priority">
-          Priority
-        </label>
-        <select
-          id="filter-priority"
-          value={priorityFilter || ''}
-          onChange={(e) => onSelectPriorityFilter((e.target.value as JobPriority) || null)}
-        >
-          <option value="">All priorities</option>
-          <option value="high">High</option>
-          <option value="normal">Normal</option>
-          <option value="low">Low</option>
-        </select>
-      </div>
-      <div className="field grow">
-        <label className="field-label" htmlFor="search-jobs">
-          Search
-        </label>
-        <input
-          id="search-jobs"
-          type="search"
-          placeholder="Job name, payload or id"
-          value={searchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-        />
-      </div>
-    </div>
 
-    <div className="toolbar">
-      <fieldset className="segmented">
-        <legend className="sr-only">Filter jobs by status</legend>
-        {STATUS_FILTERS.map((s) => (
-          <button key={s || 'all'} type="button" aria-pressed={statusFilter === s} onClick={() => onSelectStatusFilter(s)}>
-            {s ? STATUS_LABELS[s] : 'All'}
-          </button>
-        ))}
-      </fieldset>
-    </div>
-
-    <div className="table-wrapper jobs-scroll" role="region" tabIndex={0} aria-label="Jobs table">
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th>Job</th>
-            <th>Queue</th>
-            <th>Status</th>
-            <th>Attempts</th>
-            <th>Runs at</th>
-            <th className="actions">
-              <span className="sr-only">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {jobs.length === 0 ? (
+      <div ref={scrollRef} className="table-wrapper jobs-scroll" role="region" tabIndex={0} aria-label="Jobs table">
+        <table className="data-table">
+          <thead>
             <tr>
-              <td colSpan={6} className="cell-empty">
-                No jobs match these filters.
-              </td>
+              <th>Job</th>
+              <th>Queue</th>
+              <th>Status</th>
+              <th>Attempts</th>
+              <th>Runs at</th>
+              <th className="actions">
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
-          ) : (
-            jobs.map((job) => (
-              <tr key={job.id} onClick={() => onInspectJob(job.id)}>
-                <td>
-                  <button
-                    className="name-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onInspectJob(job.id);
-                    }}
-                    aria-label={`Inspect job ${job.name}`}
-                  >
-                    <span className="primary">{job.name}</span>
-                    <span className="secondary">{`${shortId(job.id)}, ${job.priority}`}</span>
-                  </button>
-                </td>
-                <td className="num">{job.queue_name || '-'}</td>
-                <td>
-                  <StatusDot status={job.status} />
-                </td>
-                <td className="num">{`${job.attempts} / ${job.max_retries}`}</td>
-                <td className="num">{formatTime(job.run_at)}</td>
-                <td className="actions">
-                  {job.status === 'dlq' && (
-                    <button
-                      className="btn btn-secondary btn-compact"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onReplayJob(job.id);
-                      }}
-                      aria-label={`Replay dead letter ${job.name}`}
-                    >
-                      <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
-                      Replay
-                    </button>
-                  )}
+          </thead>
+          <tbody>
+            {jobs.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="cell-empty">
+                  No jobs match these filters.
                 </td>
               </tr>
-            ))
-          )}
-        </tbody>
-      </table>
+            ) : (
+              jobs.map((job) => (
+                <tr key={job.id} onClick={() => onInspectJob(job.id)}>
+                  <td>
+                    <button
+                      className="name-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onInspectJob(job.id);
+                      }}
+                      aria-label={`Inspect job ${job.name}`}
+                    >
+                      <span className="primary">{job.name}</span>
+                      <span className="secondary">{`${shortId(job.id)}, ${job.priority}`}</span>
+                    </button>
+                  </td>
+                  <td className="num">{job.queue_name || '-'}</td>
+                  <td>
+                    <StatusDot status={job.status} />
+                  </td>
+                  <td className="num">{`${job.attempts} / ${job.max_retries}`}</td>
+                  <td className="num">{formatTime(job.run_at)}</td>
+                  <td className="actions">
+                    {job.status === 'dlq' && (
+                      <button
+                        className="btn btn-secondary btn-compact"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onReplayJob(job.id);
+                        }}
+                        aria-label={`Replay dead letter ${job.name}`}
+                      >
+                        <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
+                        Replay
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {(total > pageSize || offset > 0) && (
+        <nav className="pager" aria-label="Job pages">
+          <button ref={newerRef} type="button" className="btn btn-secondary" disabled={atNewest} onClick={() => goTo('newer')}>
+            <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+            Newer
+          </button>
+          <span className="pager-range">
+            {jobs.length > 0 ? `${offset + 1} to ${offset + jobs.length} of ${total}` : `0 of ${total}`}
+          </span>
+          <button ref={olderRef} type="button" className="btn btn-secondary" disabled={atOldest} onClick={() => goTo('older')}>
+            Older
+            <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </nav>
+      )}
     </div>
-  </div>
-);
+  );
+};

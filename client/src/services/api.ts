@@ -71,12 +71,16 @@ export const api = {
     status?: JobStatus;
     priority?: JobPriority;
     search?: string;
+    limit?: number;
+    offset?: number;
   }): Promise<{ jobs: Job[]; total: number }> {
     const searchParams = new URLSearchParams();
     if (params?.queue_id) searchParams.set('queue_id', params.queue_id);
     if (params?.status) searchParams.set('status', params.status);
     if (params?.priority) searchParams.set('priority', params.priority);
     if (params?.search) searchParams.set('search', params.search);
+    if (params?.limit) searchParams.set('limit', String(params.limit));
+    if (params?.offset) searchParams.set('offset', String(params.offset));
 
     const res = await fetch(`${API_BASE}/jobs?${searchParams.toString()}`);
     const json: ApiResponse<Job[]> & { meta?: { total: number } } = await res.json();

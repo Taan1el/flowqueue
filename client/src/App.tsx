@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+﻿import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { api } from './services/index.js';
 import type { QueueWithStats } from './services/index.js';
@@ -19,19 +19,36 @@ import './App.css';
 
 type PanelId = 'dead' | 'webhooks' | 'enqueue' | 'planner';
 
+/** Rows per page of the jobs table. The API allows up to 200. */
+const JOBS_PAGE_SIZE = 50;
+
 export const App: React.FC = () => {
   const [metrics, setMetrics] = useState<QueueMetrics | null>(null);
   const [queues, setQueues] = useState<QueueWithStats[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobsTotal, setJobsTotal] = useState(0);
+  const [jobsOffset, setJobsOffset] = useState(0);
+  const [logJobs, setLogJobs] = useState<Job[]>([]);
   const [deadLetters, setDeadLetters] = useState<Job[]>([]);
   const [webhookSubs, setWebhookSubs] = useState<WebhookSubscription[]>([]);
   const [webhookDeliveries, setWebhookDeliveries] = useState<WebhookDelivery[]>([]);
 
-  const [selectedQueueId, setSelectedQueueId] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<JobStatus | null>(null);
-  const [priorityFilter, setPriorityFilter] = useState<JobPriority | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedQueueId, setSelectedQueueIdState] = useState<string | null>(null);
+  const [statusFilter, setStatusFilterState] = useState<JobStatus | null>(null);
+  const [priorityFilter, setPriorityFilterState] = useState<JobPriority | null>(null);
+  const [searchQuery, setSearchQueryState] = useState('');
+
+  // A new filter is a new list, so it starts again from the newest page.
+  const firstPage =
+    <T,>(set: React.Dispatch<React.SetStateAction<T>>) =>
+    (value: React.SetStateAction<T>) => {
+      set(value);
+      setJobsOffset(0);
+    };
+  const setSelectedQueueId = firstPage(setSelectedQueueIdState);
+  const setStatusFilter = firstPage(setStatusFilterState);
+  const setPriorityFilter = firstPage(setPriorityFilterState);
+  const setSearchQuery = firstPage(setSearchQueryState);
 
   const [inspectedJobId, setInspectedJobId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -43,24 +60,33 @@ export const App: React.FC = () => {
 
   const loadData = useCallback(async () => {
     try {
-      const [m, q, jList, dlq, subs, dels] = await Promise.all([
+      const filters = {
+        queue_id: selectedQueueId || undefined,
+        status: statusFilter || undefined,
+        priority: priorityFilter || undefined,
+        search: searchQuery.trim() || undefined,
+      };
+      const [m, q, jList, dlq, subs, dels, newest] = await Promise.all([
         api.getMetrics(),
         api.getQueues(),
-        api.listJobs({
-          queue_id: selectedQueueId || undefined,
-          status: statusFilter || undefined,
-          priority: priorityFilter || undefined,
-          search: searchQuery.trim() || undefined,
-        }),
+        api.listJobs({ ...filters, limit: JOBS_PAGE_SIZE, offset: jobsOffset || undefined }),
         api.listJobs({ status: 'dlq' }),
         api.getWebhookSubscriptions(),
         api.getWebhookDeliveries(),
+        // The event log follows the newest activity even while an older page is open.
+        jobsOffset > 0 ? api.listJobs({ ...filters, limit: JOBS_PAGE_SIZE }) : null,
       ]);
+
+      // The list can shrink under an open page; step back to the last page that has rows.
+      if (jobsOffset > 0 && jList.jobs.length === 0) {
+        setJobsOffset(Math.max(0, Math.ceil(jList.total / JOBS_PAGE_SIZE) - 1) * JOBS_PAGE_SIZE);
+      }
 
       setMetrics(m);
       setQueues(q);
       setJobs(jList.jobs);
       setJobsTotal(jList.total);
+      setLogJobs(newest ? newest.jobs : jList.jobs);
       setDeadLetters(dlq.jobs);
       setWebhookSubs(subs);
       setWebhookDeliveries(dels);
@@ -68,7 +94,7 @@ export const App: React.FC = () => {
     } catch (err: any) {
       setError(err?.message || 'Could not load dashboard data');
     }
-  }, [selectedQueueId, statusFilter, priorityFilter, searchQuery]);
+  }, [selectedQueueId, statusFilter, priorityFilter, searchQuery, jobsOffset]);
 
   useEffect(() => {
     setLoading(true);
@@ -182,9 +208,11 @@ export const App: React.FC = () => {
               Jobs
             </h2>
             <p className="section-note">
-              {jobsTotal > jobs.length
-                ? `${formatCount(jobsTotal, 'job')} match the filters. Showing the newest ${jobs.length}.`
-                : `${formatCount(jobsTotal, 'job')} ${jobsTotal === 1 ? 'matches' : 'match'} the filters, newest first.`}
+              {jobsOffset > 0 && jobs.length > 0
+                ? `${formatCount(jobsTotal, 'job')} match the filters. Showing ${jobsOffset + 1} to ${jobsOffset + jobs.length}, newest first.`
+                : jobsTotal > jobs.length
+                  ? `${formatCount(jobsTotal, 'job')} match the filters. Showing the newest ${jobs.length}.`
+                  : `${formatCount(jobsTotal, 'job')} ${jobsTotal === 1 ? 'matches' : 'match'} the filters, newest first.`}
             </p>
             <JobsTable
               jobs={jobs}
@@ -199,6 +227,10 @@ export const App: React.FC = () => {
               onSearchChange={setSearchQuery}
               onInspectJob={setInspectedJobId}
               onReplayJob={handleReplayJob}
+              offset={jobsOffset}
+              total={jobsTotal}
+              pageSize={JOBS_PAGE_SIZE}
+              onPageChange={setJobsOffset}
             />
           </section>
 
@@ -245,7 +277,7 @@ export const App: React.FC = () => {
           <h2 className="rule-title" id="log-heading">
             Event log
           </h2>
-          <EventLog jobs={jobs} deliveries={webhookDeliveries} />
+          <EventLog jobs={logJobs} deliveries={webhookDeliveries} />
         </aside>
       </main>
 

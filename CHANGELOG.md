@@ -18,7 +18,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A test that checks every scrollable table, code block and the event log can be reached and named from the keyboard.
 - The in-browser demo starts billing-webhooks with a day of finished charge webhooks: quieter at night, busier around midday, a renewal burst about 40 minutes ago and a nightly billing run seven hours ago, with a few rate-limited first runs that succeed after the queue backoff. The planner's arrivals chart and busiest-minute sizing now have real traffic to measure in the demo. The server's sample data is unchanged.
 
+- Newer and Older buttons under the jobs table step through every matching job 50 at a time, using the `offset` the jobs API already accepts; the note above the table names the range shown ("Showing 51 to 100, newest first."). Changing a filter returns to the newest page, and the event log keeps showing the newest activity while an older page is open. The in-browser demo accepts `limit` and `offset` with the server's bounds.
+
 ### Fixed
+- At phone width the jobs table no longer breaks job names one or two letters per line or cuts off its right-hand columns. Names wrap only after an underscore, dot or dash, the queue and run time move under the job name, and Replay shows only its icon, so the table fits a 390 px screen without sideways scrolling.
 - The queue profile reports jobs per minute with four decimals instead of two, so a few jobs over a long window (3 in 24 hours is 0.0021) no longer read as 0 per minute or prefill the planner with 0.
 - The jobs table, the attempts table and the payload, result and error blocks in the job inspector can now be scrolled with the keyboard on narrow screens, with a name for screen readers and the accent focus outline.
 

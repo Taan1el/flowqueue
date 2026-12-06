@@ -16,12 +16,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `planRetrySchedule` and `planCapacity` in `shared/queue-logic.ts`, built on the same backoff and dead-letter rules as the worker.
 - Automated accessibility tests for the queue tabs, jobs table, dead letters, webhooks and enqueue tabs, event log and job inspector, using axe with the WCAG 2 A and AA rules. Color contrast is skipped in jsdom and checked separately.
 - A test that checks every scrollable table, code block and the event log can be reached and named from the keyboard.
+- The in-browser demo starts billing-webhooks with a day of finished charge webhooks: quieter at night, busier around midday, a renewal burst about 40 minutes ago and a nightly billing run seven hours ago, with a few rate-limited first runs that succeed after the queue backoff. The planner's arrivals chart and busiest-minute sizing now have real traffic to measure in the demo. The server's sample data is unchanged.
 
 ### Fixed
 - The queue profile reports jobs per minute with four decimals instead of two, so a few jobs over a long window (3 in 24 hours is 0.0021) no longer read as 0 per minute or prefill the planner with 0.
 - The jobs table, the attempts table and the payload, result and error blocks in the job inspector can now be scrolled with the keyboard on narrow screens, with a name for screen readers and the accent focus outline.
 
 ### Changed
+- The jobs table scrolls inside its own frame with a sticky header, so the dead letters, webhooks, enqueue and planner tabs stay about one screen below the list however many jobs match.
+- When more jobs match than the table holds, the note above it says so ("593 jobs match the filters. Showing the newest 50."), and a single match reads "1 job matches".
 - New visual identity: the dashboard is now an operator console. Queues are vertical tabs on the left, the selected queue's jobs fill the middle, and a newest-first event log runs down the right. Dead letters, webhook deliveries and the enqueue form moved into tabs under the jobs table, and the stats strip became a single telemetry line. Text is set in JetBrains Mono and Lexend on a pale green-grey page with square corners, hairline rules and square status marks.
 
 ## [1.0.0] - 2026-10-02

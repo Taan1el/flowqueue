@@ -10,7 +10,7 @@ It is meant for teams that want a small, inspectable queue next to their applica
 
 **Live demo:** https://taan1el.github.io/flowqueue/
 
-The demo runs entirely in your browser. A small in-page engine applies the same queue rules as the server (slot reservation, backoff, dead-lettering, replay and the dashboard metrics come from `shared/queue-logic.ts`) over a fixed set of sample queues, jobs and webhook deliveries. Nothing is sent over the network.
+The demo runs entirely in your browser. A small in-page engine applies the same queue rules as the server (slot reservation, backoff, dead-lettering, replay and the dashboard metrics come from `shared/queue-logic.ts`) over a fixed set of sample queues, jobs and webhook deliveries. billing-webhooks also starts with a day of finished charge webhooks (quiet at night, busier around midday, a renewal burst about 40 minutes ago and a nightly billing run seven hours ago, with a few rate-limited first runs that succeed on retry), so the planner has real traffic to measure. The history is the same on every load. Nothing is sent over the network.
 
 ## Screenshot
 
@@ -169,7 +169,7 @@ const ok = expected.length === received.length &&
 npm test
 ```
 
-216 tests: 117 on the server (Vitest and Supertest, in-memory SQLite) and 99 in the client (Vitest, React Testing Library). The server tests cover routes and input validation, ordering and capacity, backoff, dead-lettering and replay, leases, signatures and delivery, and check the shared rules against the SQL queries and the planner math. The client tests cover the main flows (filters, enqueueing, pausing, replay, the inspector, webhook tests, polling, planning from the measured profile, its window, its busiest minute and the arrivals chart, saving and exporting a plan) and run the whole app against the demo engine. Tests use fake clocks and injected fetch and timers; none of them sleep.
+223 tests: 117 on the server (Vitest and Supertest, in-memory SQLite) and 106 in the client (Vitest, React Testing Library). The server tests cover routes and input validation, ordering and capacity, backoff, dead-lettering and replay, leases, signatures and delivery, and check the shared rules against the SQL queries and the planner math. The client tests cover the main flows (filters, enqueueing, pausing, replay, the inspector, webhook tests, polling, planning from the measured profile, its window, its busiest minute and the arrivals chart, saving and exporting a plan) and run the whole app against the demo engine. Tests use fake clocks and injected fetch and timers; none of them sleep.
 
 The client suite includes automated accessibility checks (axe, WCAG 2 A and AA rules) for the queue tabs, the jobs table, the dead letters, webhooks, enqueue and planner tabs, the event log and the job inspector. jsdom cannot compute colors, so color contrast is checked outside it, from computed values in a real browser.
 
@@ -199,7 +199,7 @@ The image builds the server and the dashboard, runs as the unprivileged `node` u
 - **One SQLite file.** Several processes can share the file on one host (the capacity tests cover two connections), but not over a network file system. Every state change is a disk write; throughput has not been measured.
 - **Queues come from the sample data.** There is no endpoint or screen to create or delete queues, and subscriptions can only be added through the API.
 - **Idempotency keys are global and permanent.** A repeated key returns the first job even if the payload differs, across all queues.
-- **The dashboard polls every 3 seconds** and shows the newest 50 jobs that match the filters.
+- **The dashboard polls every 3 seconds** and shows the newest 50 jobs that match the filters in a frame that scrolls on its own. There is no paging past those 50 yet; narrow the filters or search to reach older jobs.
 - **`node:sqlite` is experimental** in Node 22 and 24 and prints a warning.
 - **Demo mode** simulates the worker in the page. Webhook deliveries are generated locally with real HMAC-SHA256 signatures, but no request leaves the browser.
 

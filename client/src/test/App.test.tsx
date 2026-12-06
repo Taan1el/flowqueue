@@ -153,6 +153,17 @@ describe('FlowQueue dashboard', () => {
     expect(screen.getByText('2 jobs match the filters, newest first.')).toBeInTheDocument();
   });
 
+  it('lets job names wrap only after separators and carries queue and run time for phone width', async () => {
+    await renderLoaded();
+    const button = screen.getByRole('button', { name: 'Inspect job send_welcome_email' });
+    const name = button.querySelector('.primary')!;
+    expect(name.textContent).toBe('send_welcome_email');
+    expect(name.querySelectorAll('wbr')).toHaveLength(2);
+    expect(button.querySelector('.phone-detail')?.textContent).toMatch(/^notifications, \d\d:\d\d:\d\d$/);
+    const jobsTable = screen.getAllByRole('table')[0];
+    expect(jobsTable.querySelectorAll('th.col-queue, th.col-runs')).toHaveLength(2);
+  });
+
   it('says when the table holds only the newest of the matching jobs', async () => {
     vi.mocked(api.listJobs).mockImplementation((async (q: Parameters<typeof api.listJobs>[0]) => {
       const page = await (jobsFor as any)(q);

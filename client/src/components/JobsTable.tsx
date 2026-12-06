@@ -4,6 +4,7 @@ import type { Job, JobPriority, JobStatus } from '../../../shared/types.js';
 import type { QueueWithStats } from '../services/index.js';
 import { StatusDot, STATUS_LABELS } from './StatusDot.js';
 import { formatTime, shortId } from '../utils/format.js';
+import { Breakable } from './Breakable.js';
 
 interface JobsTableProps {
   jobs: Job[];
@@ -130,10 +131,10 @@ export const JobsTable: React.FC<JobsTableProps> = ({
           <thead>
             <tr>
               <th>Job</th>
-              <th>Queue</th>
+              <th className="col-queue">Queue</th>
               <th>Status</th>
               <th>Attempts</th>
-              <th>Runs at</th>
+              <th className="col-runs">Runs at</th>
               <th className="actions">
                 <span className="sr-only">Actions</span>
               </th>
@@ -158,16 +159,19 @@ export const JobsTable: React.FC<JobsTableProps> = ({
                       }}
                       aria-label={`Inspect job ${job.name}`}
                     >
-                      <span className="primary">{job.name}</span>
+                      <span className="primary">
+                        <Breakable text={job.name} />
+                      </span>
                       <span className="secondary">{`${shortId(job.id)}, ${job.priority}`}</span>
+                      <span className="secondary phone-detail">{`${job.queue_name || '-'}, ${formatTime(job.run_at)}`}</span>
                     </button>
                   </td>
-                  <td className="num">{job.queue_name || '-'}</td>
+                  <td className="num col-queue">{job.queue_name || '-'}</td>
                   <td>
                     <StatusDot status={job.status} />
                   </td>
                   <td className="num">{`${job.attempts} / ${job.max_retries}`}</td>
-                  <td className="num">{formatTime(job.run_at)}</td>
+                  <td className="num col-runs">{formatTime(job.run_at)}</td>
                   <td className="actions">
                     {job.status === 'dlq' && (
                       <button
@@ -179,7 +183,7 @@ export const JobsTable: React.FC<JobsTableProps> = ({
                         aria-label={`Replay dead letter ${job.name}`}
                       >
                         <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
-                        Replay
+                        <span className="replay-label">Replay</span>
                       </button>
                     )}
                   </td>

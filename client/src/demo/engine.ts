@@ -78,7 +78,7 @@ export const DEMO_HISTORY = {
   billingRun: { startMinutesAgo: 7 * 60, perMinute: [12, 31, 26, 17, 8] },
   /** Share of first runs Stripe rate-limits; each succeeds on its retry. */
   rateLimitedShare: 0.03,
-  rateLimitedShareInBursts: 0.25,
+  rateLimitedShareInBursts: 0.12,
 } as const;
 
 export async function hmacSha256(payload: string, secret: string): Promise<string> {

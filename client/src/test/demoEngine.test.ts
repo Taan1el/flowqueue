@@ -25,7 +25,7 @@ describe('DemoEngine', () => {
       const queues = await engine.getQueues();
       expect(queues.map((q) => q.name)).toEqual(['billing-webhooks', 'data-sync', 'heavy-reports', 'notifications']);
       const { jobs, total } = await engine.listJobs();
-      expect(total).toBe(585);
+      expect(total).toBe(587);
       expect(jobs).toHaveLength(50);
       // The hand-written jobs are the newest few and stay on the first page.
       const ids = jobs.map((j) => j.id);
@@ -218,7 +218,7 @@ describe('DemoEngine', () => {
       const queues = await engine.getQueues();
       const billing = queues.find((q) => q.name === 'billing-webhooks')!;
       const billingJobs = await engine.listJobs({ queue_id: billing.id });
-      expect(billingJobs.total).toBe(576);
+      expect(billingJobs.total).toBe(578);
       expect(new Set(billingJobs.jobs.map((j) => j.queue_name))).toEqual(new Set(['billing-webhooks']));
       expect(new Set(billingJobs.jobs.map((j) => j.name))).toEqual(new Set(['process_refund', 'reconcile_stripe_charge']));
       expect((await engine.listJobs({ priority: 'high' })).jobs.every((j) => j.priority === 'high')).toBe(true);
@@ -247,7 +247,7 @@ describe('DemoEngine', () => {
       const second = await engine.enqueueJob({ queue_name: 'notifications', name: 'b', idempotency_key: 'k1' });
       expect(second.duplicate).toBe(true);
       expect(second.job.id).toBe(first.job.id);
-      expect((await engine.listJobs()).total).toBe(586);
+      expect((await engine.listJobs()).total).toBe(588);
     });
 
     it('rejects an unknown queue and a missing name', async () => {
@@ -278,7 +278,7 @@ describe('DemoEngine', () => {
 
     it('reports metrics with the shared definitions', async () => {
       const m = await engine.getMetrics();
-      expect(m).toMatchObject({ total_enqueued: 3, active_processing: 1, dlq_count: 2, completed_today: 245, failed_today: 50 });
+      expect(m).toMatchObject({ total_enqueued: 3, active_processing: 1, dlq_count: 2, completed_today: 247, failed_today: 22 });
       expect(m.avg_duration_ms).toBeGreaterThan(0);
     });
 

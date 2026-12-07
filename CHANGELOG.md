@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The in-browser demo starts billing-webhooks with a day of finished charge webhooks: quieter at night, busier around midday, a renewal burst about 40 minutes ago and a nightly billing run seven hours ago, with a few rate-limited first runs that succeed after the queue backoff. The planner's arrivals chart and busiest-minute sizing now have real traffic to measure in the demo. The server's sample data is unchanged.
 
 - Newer and Older buttons under the jobs table step through every matching job 50 at a time, using the `offset` the jobs API already accepts; the note above the table names the range shown ("Showing 51 to 100, newest first."). Changing a filter returns to the newest page, and the event log keeps showing the newest activity while an older page is open. The in-browser demo accepts `limit` and `offset` with the server's bounds.
+- `GET /api/jobs` accepts a `cursor` taken from `meta.next_cursor` and returns the jobs after that one, newest first. Unlike `offset`, a cursor page keeps the same jobs while new ones arrive. Responses report `meta.offset`, the position of the first job, also for cursor requests, and `meta.next_cursor`, which is null on the last page. A cursor with an offset, or a cursor that is not valid, is a 400. The in-browser demo applies the same rules.
 
 ### Fixed
 - At phone width the jobs table no longer breaks job names one or two letters per line or cuts off its right-hand columns. Names wrap only after an underscore, dot or dash, the queue and run time move under the job name, and Replay shows only its icon, so the table fits a 390 px screen without sideways scrolling.
@@ -26,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The jobs table, the attempts table and the payload, result and error blocks in the job inspector can now be scrolled with the keyboard on narrow screens, with a name for screen readers and the accent focus outline.
 
 ### Changed
+- The jobs table's Newer and Older buttons page with the cursor, so an open older page holds its rows while jobs arrive and its range moves down ("Showing 53 to 102") instead. A refresh of the same page keeps the table's scroll position.
 - The jobs table scrolls inside its own frame with a sticky header, so the dead letters, webhooks, enqueue and planner tabs stay about one screen below the list however many jobs match.
 - When more jobs match than the table holds, the note above it says so ("593 jobs match the filters. Showing the newest 50."), and a single match reads "1 job matches".
 - New visual identity: the dashboard is now an operator console. Queues are vertical tabs on the left, the selected queue's jobs fill the middle, and a newest-first event log runs down the right. Dead letters, webhook deliveries and the enqueue form moved into tabs under the jobs table, and the stats strip became a single telemetry line. Text is set in JetBrains Mono and Lexend on a pale green-grey page with square corners, hairline rules and square status marks.

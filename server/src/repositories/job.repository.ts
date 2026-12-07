@@ -8,6 +8,7 @@ import {
   shouldDeadLetter,
   weightToPriority,
 } from '../../../shared/queue-logic.js';
+import { encodeJobCursor, type JobCursor } from '../../../shared/job-cursor.js';
 
 export const DEFAULT_LEASE_MS = 60_000;
 
@@ -29,6 +30,18 @@ export interface ListJobsFilter {
   search?: string;
   limit?: number;
   offset?: number;
+  /** Start after this row instead of skipping `offset` rows. */
+  cursor?: JobCursor;
+}
+
+export interface JobPage {
+  jobs: Job[];
+  /** Every job that matches the filters, on any page. */
+  total: number;
+  /** Position of the first returned job among all matches, counting from 0. */
+  offset: number;
+  /** Pass back as `cursor` for the next page; null on the last page. */
+  next_cursor: string | null;
 }
 
 export class JobRepository {
@@ -159,7 +172,7 @@ export class JobRepository {
     return row ? this.rowToJob(row) : null;
   }
 
-  listJobs(filters: ListJobsFilter): { jobs: Job[]; total: number } {
+  listJobs(filters: ListJobsFilter): JobPage {
     const conditions: string[] = [];
     const params: any[] = [];
 
@@ -182,27 +195,42 @@ export class JobRepository {
       params.push(term, term, term);
     }
 
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const where = (extra: string[]) => (extra.length > 0 ? `WHERE ${extra.join(' AND ')}` : '');
+    const count = (extra: string[], extraParams: any[]) =>
+      (this.db.prepare(`SELECT COUNT(*) as total FROM jobs j ${where(extra)};`).get(...params, ...extraParams) as { total: number }).total;
 
-    const countResult = this.db
-      .prepare(`SELECT COUNT(*) as total FROM jobs j ${whereClause};`)
-      .get(...params) as { total: number };
-
+    const total = count(conditions, []);
     const limit = filters.limit || 50;
-    const offset = filters.offset || 0;
+    const { cursor } = filters;
 
+    // The list is newest first (created_at DESC, id ASC). A cursor page holds
+    // every row after the cursor row, so new arrivals at the top do not move it.
+    const pageConditions = cursor ? [...conditions, '(j.created_at < ? OR (j.created_at = ? AND j.id > ?))'] : conditions;
+    const pageParams = cursor ? [cursor.created_at, cursor.created_at, cursor.id] : [];
+    const offset = cursor
+      ? count([...conditions, '(j.created_at > ? OR (j.created_at = ? AND j.id <= ?))'], pageParams)
+      : filters.offset || 0;
+
+    // One extra row tells whether another page follows.
     const rows = this.db
       .prepare(`
         SELECT j.*, q.name as queue_name
         FROM jobs j
         JOIN queues q ON j.queue_id = q.id
-        ${whereClause}
+        ${where(pageConditions)}
         ORDER BY j.created_at DESC, j.id ASC
         LIMIT ? OFFSET ?;
       `)
-      .all(...params, limit, offset) as any[];
+      .all(...params, ...pageParams, limit + 1, cursor ? 0 : offset) as any[];
 
-    return { jobs: rows.map((row) => this.rowToJob(row)), total: countResult.total };
+    const jobs = rows.slice(0, limit).map((row) => this.rowToJob(row));
+    const last = jobs[jobs.length - 1];
+    return {
+      jobs,
+      total,
+      offset,
+      next_cursor: rows.length > limit && last ? encodeJobCursor({ created_at: last.created_at, id: last.id }) : null,
+    };
   }
 
   /**

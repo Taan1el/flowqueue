@@ -260,7 +260,64 @@ describe('API and worker integration', () => {
     it('paginates with limit and offset', async () => {
       const page = await request(ctx.app).get('/api/jobs?limit=2&offset=1');
       expect(page.body.data).toHaveLength(2);
-      expect(page.body.meta).toEqual({ total: 4, limit: 2, offset: 1 });
+      expect(page.body.meta).toEqual({ total: 4, limit: 2, offset: 1, next_cursor: expect.any(String) });
+      const last = await request(ctx.app).get('/api/jobs?limit=2&offset=2');
+      expect(last.body.meta.next_cursor).toBeNull();
+    });
+
+    it('pages with a cursor through every job once', async () => {
+      const all = (await request(ctx.app).get('/api/jobs')).body.data.map((j: any) => j.id);
+      const first = await request(ctx.app).get('/api/jobs?limit=3');
+      expect(first.body.meta).toMatchObject({ total: 4, offset: 0 });
+      const second = await request(ctx.app).get(`/api/jobs?limit=3&cursor=${first.body.meta.next_cursor}`);
+      expect(second.status).toBe(200);
+      expect(second.body.meta).toEqual({ total: 4, limit: 3, offset: 3, next_cursor: null });
+      expect([...first.body.data, ...second.body.data].map((j: any) => j.id)).toEqual(all);
+    });
+
+    it('keeps a cursor page on the same jobs while new jobs arrive', async () => {
+      const first = await request(ctx.app).get('/api/jobs?limit=2');
+      const cursor = first.body.meta.next_cursor;
+      const before = await request(ctx.app).get(`/api/jobs?limit=2&cursor=${cursor}`);
+
+      for (const name of ['sync_a', 'sync_b', 'sync_c']) {
+        await request(ctx.app).post('/api/jobs').send({ queue_name: 'notifications', name });
+      }
+
+      const after = await request(ctx.app).get(`/api/jobs?limit=2&cursor=${cursor}`);
+      expect(after.body.data.map((j: any) => j.id)).toEqual(before.body.data.map((j: any) => j.id));
+      // The same rows now sit three places further down the list.
+      expect(after.body.meta).toMatchObject({ total: 7, offset: 5 });
+      // An offset page shifts by the same three arrivals.
+      const byOffset = await request(ctx.app).get('/api/jobs?limit=2&offset=2');
+      expect(byOffset.body.data.map((j: any) => j.id)).not.toEqual(before.body.data.map((j: any) => j.id));
+    });
+
+    it('applies the filters to cursor pages', async () => {
+      const queues = (await request(ctx.app).get('/api/queues')).body.data;
+      const notifications = queues.find((q: any) => q.name === 'notifications');
+      for (const name of ['n1', 'n2', 'n3']) {
+        await request(ctx.app).post('/api/jobs').send({ queue_name: 'notifications', name });
+      }
+      const all = (await request(ctx.app).get(`/api/jobs?queue_id=${notifications.id}`)).body;
+      const first = await request(ctx.app).get(`/api/jobs?queue_id=${notifications.id}&limit=2`);
+      const rest = await request(ctx.app).get(`/api/jobs?queue_id=${notifications.id}&limit=50&cursor=${first.body.meta.next_cursor}`);
+      expect(rest.body.data.every((j: any) => j.queue_id === notifications.id)).toBe(true);
+      expect([...first.body.data, ...rest.body.data].map((j: any) => j.id)).toEqual(all.data.map((j: any) => j.id));
+      expect(rest.body.meta).toMatchObject({ total: all.meta.total, offset: 2, next_cursor: null });
+    });
+
+    it('rejects a cursor together with an offset', async () => {
+      const cursor = (await request(ctx.app).get('/api/jobs?limit=1')).body.meta.next_cursor;
+      const res = await request(ctx.app).get(`/api/jobs?cursor=${cursor}&offset=1`);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('Use cursor or offset, not both');
+    });
+
+    it.each(['cursor=not-a-cursor', 'cursor=%2B%2F', 'cursor=bm90IGEgZGF0ZXxpZA'])('rejects the malformed %s', async (query) => {
+      const res = await request(ctx.app).get(`/api/jobs?${query}`);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toMatch(/^cursor is not valid/);
     });
 
     it.each(['status=exploded', 'priority=urgent', 'limit=0', 'limit=500', 'limit=abc', 'offset=-1'])(

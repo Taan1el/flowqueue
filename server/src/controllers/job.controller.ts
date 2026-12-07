@@ -30,7 +30,7 @@ export class JobController {
       res.json({
         success: true,
         data: result.jobs,
-        meta: { total: result.total, limit: filters.limit, offset: filters.offset },
+        meta: { total: result.total, limit: filters.limit, offset: result.offset, next_cursor: result.next_cursor },
       });
     } catch (err) {
       next(err);

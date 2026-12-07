@@ -1,6 +1,7 @@
 import { HttpError } from './errors.js';
 import type { EnqueueJobDto, JobPriority, JobStatus, UpdateQueueDto } from '../../../shared/types.js';
 import { PROFILE_WINDOW } from '../../../shared/queue-logic.js';
+import { CURSOR_WITH_OFFSET_MESSAGE, decodeJobCursor, INVALID_CURSOR_MESSAGE, type JobCursor } from '../../../shared/job-cursor.js';
 
 const PRIORITIES: JobPriority[] = ['high', 'normal', 'low'];
 const STATUSES: JobStatus[] = ['queued', 'processing', 'completed', 'dlq'];
@@ -89,6 +90,8 @@ export interface JobListQuery {
   search?: string;
   limit: number;
   offset: number;
+  /** Set when the client pages with meta.next_cursor instead of an offset. */
+  cursor?: JobCursor;
 }
 
 function single(value: unknown, field: string): string | undefined {
@@ -106,6 +109,9 @@ export function parseJobListQuery(query: Record<string, unknown>): JobListQuery 
   }
   const limitRaw = single(query.limit, 'limit');
   const offsetRaw = single(query.offset, 'offset');
+  const cursorRaw = single(query.cursor, 'cursor');
+  if (cursorRaw !== undefined && offsetRaw !== undefined) bad(CURSOR_WITH_OFFSET_MESSAGE);
+  const cursor = cursorRaw === undefined ? undefined : decodeJobCursor(cursorRaw) ?? bad(INVALID_CURSOR_MESSAGE);
   return {
     queue_id: single(query.queue_id, 'queue_id'),
     status: status as JobStatus | undefined,
@@ -113,6 +119,7 @@ export function parseJobListQuery(query: Record<string, unknown>): JobListQuery 
     search: single(query.search, 'search'),
     limit: limitRaw === undefined ? 50 : integerInRange(limitRaw, 'limit', 1, LIMITS.maxListLimit),
     offset: offsetRaw === undefined ? 0 : integerInRange(offsetRaw, 'offset', 0, Number.MAX_SAFE_INTEGER),
+    cursor,
   };
 }
 

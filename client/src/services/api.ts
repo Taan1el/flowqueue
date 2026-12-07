@@ -18,6 +18,17 @@ export interface QueueWithStats extends Queue {
   dlq_jobs: number;
 }
 
+/** One page of GET /api/jobs. */
+export interface JobPage {
+  jobs: Job[];
+  /** Every job that matches the filters, on any page. */
+  total: number;
+  /** Position of the first returned job among all matches, counting from 0. */
+  offset: number;
+  /** Pass back as `cursor` for the next older page; null on the last page. */
+  nextCursor: string | null;
+}
+
 export interface JobWithAttempts extends Job {
   attempts_list?: {
     id: string;
@@ -73,7 +84,9 @@ export const api = {
     search?: string;
     limit?: number;
     offset?: number;
-  }): Promise<{ jobs: Job[]; total: number }> {
+    /** meta.next_cursor from an earlier page. Not combined with offset. */
+    cursor?: string;
+  }): Promise<JobPage> {
     const searchParams = new URLSearchParams();
     if (params?.queue_id) searchParams.set('queue_id', params.queue_id);
     if (params?.status) searchParams.set('status', params.status);
@@ -81,11 +94,17 @@ export const api = {
     if (params?.search) searchParams.set('search', params.search);
     if (params?.limit) searchParams.set('limit', String(params.limit));
     if (params?.offset) searchParams.set('offset', String(params.offset));
+    if (params?.cursor) searchParams.set('cursor', params.cursor);
 
     const res = await fetch(`${API_BASE}/jobs?${searchParams.toString()}`);
-    const json: ApiResponse<Job[]> & { meta?: { total: number } } = await res.json();
+    const json: ApiResponse<Job[]> & { meta?: { total: number; offset: number; next_cursor: string | null } } = await res.json();
     if (!json.success || !json.data) throw new Error(json.error || 'Failed to fetch jobs');
-    return { jobs: json.data, total: json.meta?.total ?? json.data.length };
+    return {
+      jobs: json.data,
+      total: json.meta?.total ?? json.data.length,
+      offset: json.meta?.offset ?? 0,
+      nextCursor: json.meta?.next_cursor ?? null,
+    };
   },
 
   async getJob(id: string): Promise<JobWithAttempts> {

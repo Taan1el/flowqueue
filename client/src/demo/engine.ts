@@ -15,6 +15,8 @@ import type {
   WebhookDelivery,
   WebhookSubscription,
 } from '../../../shared/types.js';
+import { CURSOR_WITH_OFFSET_MESSAGE, decodeJobCursor, encodeJobCursor, INVALID_CURSOR_MESSAGE, isAfterCursor } from '../../../shared/job-cursor.js';
+import type { JobPage } from '../services/api.js';
 import {
   computeBackoffSeconds,
   computeMetrics,
@@ -552,14 +554,23 @@ export class DemoEngine {
   }
 
   async listJobs(
-    params: { queue_id?: string; status?: JobStatus; priority?: JobPriority; search?: string; limit?: number; offset?: number } = {},
-  ): Promise<{ jobs: Job[]; total: number }> {
+    params: {
+      queue_id?: string;
+      status?: JobStatus;
+      priority?: JobPriority;
+      search?: string;
+      limit?: number;
+      offset?: number;
+      cursor?: string;
+    } = {},
+  ): Promise<JobPage> {
     await this.ready;
-    // Same bounds and messages as GET /api/jobs on the server.
+    // Same bounds, cursor rules and messages as GET /api/jobs on the server.
     const limit = params.limit ?? 50;
-    const offset = params.offset ?? 0;
     if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw new Error('limit must be a whole number from 1 to 200');
-    if (!Number.isInteger(offset) || offset < 0) throw new Error(`offset must be a whole number from 0 to ${Number.MAX_SAFE_INTEGER}`);
+    if (params.cursor !== undefined && params.offset !== undefined) throw new Error(CURSOR_WITH_OFFSET_MESSAGE);
+    const cursor = params.cursor === undefined ? null : decodeJobCursor(params.cursor);
+    if (params.cursor !== undefined && !cursor) throw new Error(INVALID_CURSOR_MESSAGE);
     const term = params.search?.toLowerCase();
     const matches = this.jobs
       .filter((j) => !params.queue_id || j.queue_id === params.queue_id)
@@ -567,7 +578,16 @@ export class DemoEngine {
       .filter((j) => !params.priority || j.priority === params.priority)
       .filter((j) => !term || j.name.toLowerCase().includes(term) || JSON.stringify(j.payload).toLowerCase().includes(term) || j.id.toLowerCase().includes(term))
       .sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : a.id < b.id ? -1 : 1));
-    return { jobs: matches.slice(offset, offset + limit).map((j) => this.publicJob(j, false)), total: matches.length };
+    const offset = cursor ? matches.filter((j) => !isAfterCursor(j, cursor)).length : (params.offset ?? 0);
+    if (!Number.isInteger(offset) || offset < 0) throw new Error(`offset must be a whole number from 0 to ${Number.MAX_SAFE_INTEGER}`);
+    const page = matches.slice(offset, offset + limit);
+    const last = page[page.length - 1];
+    return {
+      jobs: page.map((j) => this.publicJob(j, false)),
+      total: matches.length,
+      offset,
+      nextCursor: last && offset + limit < matches.length ? encodeJobCursor({ created_at: last.created_at, id: last.id }) : null,
+    };
   }
 
   async getJob(id: string): Promise<DemoJob> {

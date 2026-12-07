@@ -27,7 +27,11 @@ export const App: React.FC = () => {
   const [queues, setQueues] = useState<QueueWithStats[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobsTotal, setJobsTotal] = useState(0);
-  const [jobsOffset, setJobsOffset] = useState(0);
+  // Cursors of the older pages walked through; the last one is the open page.
+  // Empty means the newest page.
+  const [pageCursors, setPageCursors] = useState<string[]>([]);
+  const [jobsStart, setJobsStart] = useState(0);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [logJobs, setLogJobs] = useState<Job[]>([]);
   const [deadLetters, setDeadLetters] = useState<Job[]>([]);
   const [webhookSubs, setWebhookSubs] = useState<WebhookSubscription[]>([]);
@@ -43,7 +47,7 @@ export const App: React.FC = () => {
     <T,>(set: React.Dispatch<React.SetStateAction<T>>) =>
     (value: React.SetStateAction<T>) => {
       set(value);
-      setJobsOffset(0);
+      setPageCursors([]);
     };
   const setSelectedQueueId = firstPage(setSelectedQueueIdState);
   const setStatusFilter = firstPage(setStatusFilterState);
@@ -57,8 +61,12 @@ export const App: React.FC = () => {
   const [panel, setPanel] = useState<PanelId>('dead');
   const [enqueueRequests, setEnqueueRequests] = useState(0);
   const queueSelectRef = useRef<HTMLSelectElement>(null);
+  const loadSeq = useRef(0);
+  const cursor = pageCursors.at(-1);
 
   const loadData = useCallback(async () => {
+    // Polls and page moves can overlap; only the latest request may update the view.
+    const seq = ++loadSeq.current;
     try {
       const filters = {
         queue_id: selectedQueueId || undefined,
@@ -69,32 +77,36 @@ export const App: React.FC = () => {
       const [m, q, jList, dlq, subs, dels, newest] = await Promise.all([
         api.getMetrics(),
         api.getQueues(),
-        api.listJobs({ ...filters, limit: JOBS_PAGE_SIZE, offset: jobsOffset || undefined }),
+        api.listJobs({ ...filters, limit: JOBS_PAGE_SIZE, cursor }),
         api.listJobs({ status: 'dlq' }),
         api.getWebhookSubscriptions(),
         api.getWebhookDeliveries(),
         // The event log follows the newest activity even while an older page is open.
-        jobsOffset > 0 ? api.listJobs({ ...filters, limit: JOBS_PAGE_SIZE }) : null,
+        cursor ? api.listJobs({ ...filters, limit: JOBS_PAGE_SIZE }) : null,
       ]);
+      if (seq !== loadSeq.current) return;
 
-      // The list can shrink under an open page; step back to the last page that has rows.
-      if (jobsOffset > 0 && jList.jobs.length === 0) {
-        setJobsOffset(Math.max(0, Math.ceil(jList.total / JOBS_PAGE_SIZE) - 1) * JOBS_PAGE_SIZE);
+      // Jobs can leave the filters under an open page; step back until a page has rows.
+      if (cursor && jList.jobs.length === 0) {
+        setPageCursors((cursors) => cursors.slice(0, -1));
       }
 
       setMetrics(m);
       setQueues(q);
       setJobs(jList.jobs);
       setJobsTotal(jList.total);
+      setJobsStart(jList.offset);
+      setNextCursor(jList.nextCursor);
       setLogJobs(newest ? newest.jobs : jList.jobs);
       setDeadLetters(dlq.jobs);
       setWebhookSubs(subs);
       setWebhookDeliveries(dels);
       setError(null);
     } catch (err: any) {
+      if (seq !== loadSeq.current) return;
       setError(err?.message || 'Could not load dashboard data');
     }
-  }, [selectedQueueId, statusFilter, priorityFilter, searchQuery, jobsOffset]);
+  }, [selectedQueueId, statusFilter, priorityFilter, searchQuery, cursor]);
 
   useEffect(() => {
     setLoading(true);
@@ -208,8 +220,8 @@ export const App: React.FC = () => {
               Jobs
             </h2>
             <p className="section-note">
-              {jobsOffset > 0 && jobs.length > 0
-                ? `${formatCount(jobsTotal, 'job')} match the filters. Showing ${jobsOffset + 1} to ${jobsOffset + jobs.length}, newest first.`
+              {jobsStart > 0 && jobs.length > 0
+                ? `${formatCount(jobsTotal, 'job')} match the filters. Showing ${jobsStart + 1} to ${jobsStart + jobs.length}, newest first.`
                 : jobsTotal > jobs.length
                   ? `${formatCount(jobsTotal, 'job')} match the filters. Showing the newest ${jobs.length}.`
                   : `${formatCount(jobsTotal, 'job')} ${jobsTotal === 1 ? 'matches' : 'match'} the filters, newest first.`}
@@ -227,10 +239,14 @@ export const App: React.FC = () => {
               onSearchChange={setSearchQuery}
               onInspectJob={setInspectedJobId}
               onReplayJob={handleReplayJob}
-              offset={jobsOffset}
+              offset={jobsStart}
               total={jobsTotal}
-              pageSize={JOBS_PAGE_SIZE}
-              onPageChange={setJobsOffset}
+              hasNewer={pageCursors.length > 0}
+              hasOlder={nextCursor !== null}
+              onNewer={() => setPageCursors((cursors) => cursors.slice(0, -1))}
+              onOlder={() => {
+                if (nextCursor) setPageCursors((cursors) => [...cursors, nextCursor]);
+              }}
             />
           </section>
 

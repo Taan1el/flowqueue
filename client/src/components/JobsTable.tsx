@@ -23,8 +23,10 @@ interface JobsTableProps {
   offset: number;
   /** All jobs that match the filters, across every page. */
   total: number;
-  pageSize: number;
-  onPageChange: (offset: number) => void;
+  hasNewer: boolean;
+  hasOlder: boolean;
+  onNewer: () => void;
+  onOlder: () => void;
 }
 
 const STATUS_FILTERS: (JobStatus | null)[] = [null, 'queued', 'processing', 'completed', 'dlq'];
@@ -44,30 +46,33 @@ export const JobsTable: React.FC<JobsTableProps> = ({
   onReplayJob,
   offset,
   total,
-  pageSize,
-  onPageChange,
+  hasNewer,
+  hasOlder,
+  onNewer,
+  onOlder,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const newerRef = useRef<HTMLButtonElement>(null);
   const olderRef = useRef<HTMLButtonElement>(null);
   const lastPageMove = useRef<'newer' | 'older' | null>(null);
 
-  const atNewest = offset === 0;
-  const atOldest = offset + pageSize >= total;
-
   // A new page starts at its top row. If the button just used is now disabled
   // (first or last page), move focus to the other one instead of losing it.
+  // This waits for the new page's rows: a refresh of the same page changes
+  // `jobs` too but leaves the scroll position alone.
   useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
     const moved = lastPageMove.current;
+    if (!moved) return;
     lastPageMove.current = null;
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
     if (moved === 'older' && olderRef.current?.disabled) newerRef.current?.focus();
     if (moved === 'newer' && newerRef.current?.disabled) olderRef.current?.focus();
-  }, [offset]);
+  }, [jobs]);
 
   const goTo = (direction: 'newer' | 'older') => {
     lastPageMove.current = direction;
-    onPageChange(direction === 'older' ? offset + pageSize : Math.max(0, offset - pageSize));
+    if (direction === 'older') onOlder();
+    else onNewer();
   };
 
   return (
@@ -194,16 +199,16 @@ export const JobsTable: React.FC<JobsTableProps> = ({
         </table>
       </div>
 
-      {(total > pageSize || offset > 0) && (
+      {(hasNewer || hasOlder) && (
         <nav className="pager" aria-label="Job pages">
-          <button ref={newerRef} type="button" className="btn btn-secondary" disabled={atNewest} onClick={() => goTo('newer')}>
+          <button ref={newerRef} type="button" className="btn btn-secondary" disabled={!hasNewer} onClick={() => goTo('newer')}>
             <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
             Newer
           </button>
           <span className="pager-range">
             {jobs.length > 0 ? `${offset + 1} to ${offset + jobs.length} of ${total}` : `0 of ${total}`}
           </span>
-          <button ref={olderRef} type="button" className="btn btn-secondary" disabled={atOldest} onClick={() => goTo('older')}>
+          <button ref={olderRef} type="button" className="btn btn-secondary" disabled={!hasOlder} onClick={() => goTo('older')}>
             Older
             <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
           </button>

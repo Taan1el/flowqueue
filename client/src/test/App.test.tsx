@@ -443,7 +443,7 @@ describe('FlowQueue dashboard', () => {
 
     it('shows empty states', async () => {
       vi.mocked(api.getWebhookDeliveries).mockResolvedValue([]);
-      vi.mocked(api.listJobs).mockResolvedValue({ jobs: [], total: 0 });
+      vi.mocked(api.listJobs).mockResolvedValue({ jobs: [], total: 0, offset: 0, nextCursor: null });
       render(<App />);
       expect(await screen.findByText('No jobs match these filters.')).toBeInTheDocument();
       expect(screen.getByText(/No dead letters/)).toBeInTheDocument();

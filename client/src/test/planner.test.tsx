@@ -88,7 +88,7 @@ describe('retry and capacity planner', () => {
       throughput_per_minute: 0,
     });
     vi.mocked(api.getQueues).mockResolvedValue(queues);
-    vi.mocked(api.listJobs).mockResolvedValue({ jobs: [], total: 0 });
+    vi.mocked(api.listJobs).mockResolvedValue({ jobs: [], total: 0, offset: 0, nextCursor: null });
     vi.mocked(api.getWebhookSubscriptions).mockResolvedValue([]);
     vi.mocked(api.getWebhookDeliveries).mockResolvedValue([]);
     vi.mocked(api.getQueueProfile).mockResolvedValue(quiet);
@@ -198,7 +198,7 @@ describe('planner traffic from the measured profile', () => {
       throughput_per_minute: 0,
     });
     vi.mocked(api.getQueues).mockResolvedValue(queues);
-    vi.mocked(api.listJobs).mockResolvedValue({ jobs: [], total: 0 });
+    vi.mocked(api.listJobs).mockResolvedValue({ jobs: [], total: 0, offset: 0, nextCursor: null });
     vi.mocked(api.getWebhookSubscriptions).mockResolvedValue([]);
     vi.mocked(api.getWebhookDeliveries).mockResolvedValue([]);
     vi.mocked(api.getQueueProfile).mockResolvedValue(quiet);
@@ -438,7 +438,7 @@ describe('arrivals chart', () => {
       throughput_per_minute: 0,
     });
     vi.mocked(api.getQueues).mockResolvedValue(queues);
-    vi.mocked(api.listJobs).mockResolvedValue({ jobs: [], total: 0 });
+    vi.mocked(api.listJobs).mockResolvedValue({ jobs: [], total: 0, offset: 0, nextCursor: null });
     vi.mocked(api.getWebhookSubscriptions).mockResolvedValue([]);
     vi.mocked(api.getWebhookDeliveries).mockResolvedValue([]);
   });

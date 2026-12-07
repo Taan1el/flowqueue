@@ -52,6 +52,34 @@ describe('DemoEngine', () => {
       await expect(engine.listJobs({ offset: -1 })).rejects.toThrow(/^offset must be a whole number from 0/);
     });
 
+    it('pages with a cursor that holds still while new jobs arrive, like the API', async () => {
+      const all = (await engine.listJobs({ limit: 200 })).jobs.map((j) => j.id);
+      const first = await engine.listJobs();
+      expect(first.offset).toBe(0);
+      expect(first.nextCursor).toEqual(expect.any(String));
+      const second = await engine.listJobs({ cursor: first.nextCursor! });
+      expect(second.offset).toBe(50);
+      expect(second.jobs.map((j) => j.id)).toEqual(all.slice(50, 100));
+
+      clock += 1000;
+      for (let i = 0; i < 3; i++) await engine.enqueueJob({ queue_name: 'notifications', name: `send_digest_${i}` });
+      const again = await engine.listJobs({ cursor: first.nextCursor! });
+      expect(again.jobs.map((j) => j.id)).toEqual(second.jobs.map((j) => j.id));
+      expect(again).toMatchObject({ total: 590, offset: 53 });
+
+      let page = again;
+      let seen = 53 + page.jobs.length;
+      while (page.nextCursor) {
+        page = await engine.listJobs({ cursor: page.nextCursor });
+        seen += page.jobs.length;
+      }
+      expect(seen).toBe(590);
+      expect(page.nextCursor).toBeNull();
+
+      await expect(engine.listJobs({ cursor: first.nextCursor!, offset: 1 })).rejects.toThrow('Use cursor or offset, not both');
+      await expect(engine.listJobs({ cursor: 'not-a-cursor' })).rejects.toThrow(/^cursor is not valid/);
+    });
+
     it('is identical for two engines started at the same moment', async () => {
       const other = new DemoEngine(() => clock);
       expect(await other.listJobs()).toEqual(await engine.listJobs());

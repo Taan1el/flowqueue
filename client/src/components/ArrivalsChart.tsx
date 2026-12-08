@@ -98,6 +98,19 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
     setActive(Math.min(bars.length - 1, Math.max(0, index)));
   };
 
+  const keyAt = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    let next: number;
+    switch (e.key) {
+      case 'ArrowLeft': next = Math.max(0, shown - 1); break;
+      case 'ArrowRight': next = Math.min(bars.length - 1, shown + 1); break;
+      case 'Home': next = 0; break;
+      case 'End': next = bars.length - 1; break;
+      default: return;
+    }
+    e.preventDefault();
+    setActive(next);
+  };
+
   return (
     <figure className="arrivals">
       <figcaption className="arrivals-title">{title}</figcaption>
@@ -111,9 +124,12 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
           viewBox={`0 0 ${width} ${HEIGHT}`}
           preserveAspectRatio="none"
           role="img"
+          tabIndex={0}
           aria-label={`${title} from ${clockFrom(bars[0].start, end)} to ${clock(end)}: ${busiestText}, average ${average} per minute. The table below lists every bar.`}
+          aria-describedby="arrivals-keyboard-help arrivals-current-bar"
           onPointerMove={pointAt}
           onPointerLeave={() => setActive(null)}
+          onKeyDown={keyAt}
         >
           <line className="arrivals-baseline" x1={0} x2={width} y1={HEIGHT} y2={HEIGHT} vectorEffect="non-scaling-stroke" />
           {bars.map((bar, i) => {
@@ -145,8 +161,9 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
         <span>{clockFrom(bars[0].start, end)}</span>
         <span>{clock(end)}</span>
       </div>
-      <p className="arrivals-readout" aria-hidden="true">
-        <span>{active === null ? `Busiest: ${barText(bars[shown], spanMinutes, end)}` : barText(bars[shown], spanMinutes, end)}</span>
+      <p id="arrivals-keyboard-help" className="sr-only">Use left and right arrow keys to inspect bars. Home and End jump to the first and last bar.</p>
+      <p className="arrivals-readout">
+        <span id="arrivals-current-bar" aria-live="polite">{active === null ? `Busiest: ${barText(bars[shown], spanMinutes, end)}` : barText(bars[shown], spanMinutes, end)}</span>
         <span className="arrivals-key">
           <span className="arrivals-key-line" />
           {`average ${average} per minute`}

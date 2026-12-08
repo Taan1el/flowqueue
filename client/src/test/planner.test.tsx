@@ -486,6 +486,14 @@ describe('arrivals chart', () => {
     expect(within(table).getAllByRole('row')).toHaveLength(61);
     expect(within(table).getByRole('columnheader', { name: 'Minute' })).toBeInTheDocument();
     expect(within(table).queryByRole('columnheader', { name: 'Busiest minute' })).not.toBeInTheDocument();
+    expect(chart).toHaveAttribute('tabindex', '0');
+    chart.focus();
+    fireEvent.keyDown(chart, { key: 'Home' });
+    expect(within(panel).getByText(`${clock(Date.parse('2026-11-29T10:00:00.000Z'))} to ${clock(Date.parse('2026-11-29T10:01:00.000Z'))}: 0 jobs`)).toBeInTheDocument();
+    fireEvent.keyDown(chart, { key: 'ArrowRight' });
+    expect(within(panel).getByText(`${clock(Date.parse('2026-11-29T10:01:00.000Z'))} to ${clock(Date.parse('2026-11-29T10:02:00.000Z'))}: 0 jobs`)).toBeInTheDocument();
+    fireEvent.keyDown(chart, { key: 'End' });
+    expect(chart.querySelectorAll('rect')[8]).toHaveClass('is-shown');
   });
 
   it('labels a day by span and leaves the chart out when nothing was created', async () => {

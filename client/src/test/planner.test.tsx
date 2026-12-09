@@ -506,6 +506,32 @@ describe('arrivals chart', () => {
     expect(announcement).toHaveTextContent(lastAnnouncement!);
   });
 
+  it('goes back to the busiest bar when the window changes under a keyboard selection', async () => {
+    const quarter: QueueProfile = {
+      ...busy,
+      window_minutes: 15,
+      measured_at: '2026-11-29T11:00:00.000Z',
+      jobs_created: 3,
+      jobs_per_minute: 0.2,
+      busiest_minute_jobs: 2,
+      busiest_minute_start: '2026-11-29T10:50:00.000Z',
+      arrivals_per_minute: Array.from({ length: 15 }, (_, i) => (i === 5 ? 2 : i === 9 ? 1 : 0)),
+    };
+    vi.mocked(api.getQueueProfile).mockImplementation(async (_id, minutes) => (minutes === 15 ? quarter : busy));
+    const panel = await openPlanner();
+    const chart = await within(panel).findByRole('img', { name: /^Jobs created per minute from/ });
+    chart.focus();
+    fireEvent.keyDown(chart, { key: 'End' });
+    expect(within(panel).getAllByText(`${clock(Date.parse('2026-11-29T10:59:00.000Z'))} to ${clock(Date.parse('2026-11-29T11:00:00.000Z'))}: 1 job`)).toHaveLength(2);
+
+    fireEvent.click(within(panel).getByRole('button', { name: '15 min' }));
+    await within(panel).findByText(/over the last 15 minutes/);
+    const quarterChart = within(panel).getByRole('img', { name: /^Jobs created per minute from/ });
+    expect(quarterChart.querySelectorAll('rect')).toHaveLength(2);
+    expect(within(panel).getByText(`Busiest: ${clock(Date.parse('2026-11-29T10:50:00.000Z'))} to ${clock(Date.parse('2026-11-29T10:51:00.000Z'))}: 2 jobs`)).toBeInTheDocument();
+    expect(within(quarterChart.closest('figure')!).getByRole('status')).toBeEmptyDOMElement();
+  });
+
   it('labels a day by span and leaves the chart out when nothing was created', async () => {
     const series = new Array(1440).fill(0);
     series[700] = 6;

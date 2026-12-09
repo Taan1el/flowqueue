@@ -1303,6 +1303,11 @@ textarea {
   touch-action: pan-y;
 }
 
+.arrivals-svg:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
 .arrivals-bar {
   fill: var(--accent);
 }

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import type { QueueProfile } from '../../../shared/types.js';
 import { formatCount } from '../utils/pluralize.js';
 
@@ -75,6 +75,8 @@ const HEIGHT = 80;
 
 export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) => {
   const [active, setActive] = useState<number | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  const chartId = useId();
   const { spanMinutes, bars } = arrivalBars(profile);
   if (bars.length === 0) return null;
 
@@ -109,6 +111,7 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
     }
     e.preventDefault();
     setActive(next);
+    setAnnouncement(barText(bars[next], spanMinutes, end));
   };
 
   return (
@@ -126,7 +129,7 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
           role="img"
           tabIndex={0}
           aria-label={`${title} from ${clockFrom(bars[0].start, end)} to ${clock(end)}: ${busiestText}, average ${average} per minute. The table below lists every bar.`}
-          aria-describedby="arrivals-keyboard-help arrivals-current-bar"
+          aria-describedby={`${chartId}-help ${chartId}-current`}
           onPointerMove={pointAt}
           onPointerLeave={() => setActive(null)}
           onKeyDown={keyAt}
@@ -161,14 +164,15 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
         <span>{clockFrom(bars[0].start, end)}</span>
         <span>{clock(end)}</span>
       </div>
-      <p id="arrivals-keyboard-help" className="sr-only">Use left and right arrow keys to inspect bars. Home and End jump to the first and last bar.</p>
+      <p id={`${chartId}-help`} className="sr-only">Use left and right arrow keys to inspect bars. Home and End jump to the first and last bar.</p>
       <p className="arrivals-readout">
-        <span id="arrivals-current-bar" aria-live="polite">{active === null ? `Busiest: ${barText(bars[shown], spanMinutes, end)}` : barText(bars[shown], spanMinutes, end)}</span>
+        <span id={`${chartId}-current`}>{active === null ? `Busiest: ${barText(bars[shown], spanMinutes, end)}` : barText(bars[shown], spanMinutes, end)}</span>
         <span className="arrivals-key">
           <span className="arrivals-key-line" />
           {`average ${average} per minute`}
         </span>
       </p>
+      <span className="sr-only" role="status">{announcement}</span>
       <details className="arrivals-details">
         <summary>{`Show the ${formatCount(bars.length, 'bar')} as a table`}</summary>
         <div className="table-wrapper arrivals-table" role="region" tabIndex={0} aria-label="Jobs created over time">

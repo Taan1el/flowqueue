@@ -487,13 +487,23 @@ describe('arrivals chart', () => {
     expect(within(table).getByRole('columnheader', { name: 'Minute' })).toBeInTheDocument();
     expect(within(table).queryByRole('columnheader', { name: 'Busiest minute' })).not.toBeInTheDocument();
     expect(chart).toHaveAttribute('tabindex', '0');
+    expect(chart).toHaveAttribute('aria-describedby');
+    for (const id of chart.getAttribute('aria-describedby')!.split(' ')) {
+      expect(document.getElementById(id)).toBeInTheDocument();
+    }
+    const announcement = within(chart.closest('figure')!).getByRole('status');
+    expect(announcement).toBeEmptyDOMElement();
     chart.focus();
     fireEvent.keyDown(chart, { key: 'Home' });
-    expect(within(panel).getByText(`${clock(Date.parse('2026-11-29T10:00:00.000Z'))} to ${clock(Date.parse('2026-11-29T10:01:00.000Z'))}: 0 jobs`)).toBeInTheDocument();
+    expect(announcement).toHaveTextContent(`${clock(Date.parse('2026-11-29T10:00:00.000Z'))} to ${clock(Date.parse('2026-11-29T10:01:00.000Z'))}: 0 jobs`);
+    expect(within(panel).getAllByText(`${clock(Date.parse('2026-11-29T10:00:00.000Z'))} to ${clock(Date.parse('2026-11-29T10:01:00.000Z'))}: 0 jobs`)).toHaveLength(2);
     fireEvent.keyDown(chart, { key: 'ArrowRight' });
-    expect(within(panel).getByText(`${clock(Date.parse('2026-11-29T10:01:00.000Z'))} to ${clock(Date.parse('2026-11-29T10:02:00.000Z'))}: 0 jobs`)).toBeInTheDocument();
+    expect(within(panel).getAllByText(`${clock(Date.parse('2026-11-29T10:01:00.000Z'))} to ${clock(Date.parse('2026-11-29T10:02:00.000Z'))}: 0 jobs`)).toHaveLength(2);
     fireEvent.keyDown(chart, { key: 'End' });
     expect(chart.querySelectorAll('rect')[8]).toHaveClass('is-shown');
+    const lastAnnouncement = announcement.textContent;
+    fireEvent.pointerMove(chart, { clientX: 0 });
+    expect(announcement).toHaveTextContent(lastAnnouncement!);
   });
 
   it('labels a day by span and leaves the chart out when nothing was created', async () => {

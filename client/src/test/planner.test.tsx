@@ -6,7 +6,7 @@ import { burstRate, measuredValues, profileSummary, roundSmall, scheduleCsv, win
 import type { QueueProfile } from '../../../shared/types.js';
 import { planRetrySchedule } from '../../../shared/queue-logic.js';
 import { formatSeconds, formatSecondsRange } from '../utils/format.js';
-import { arrivalBars, barText, clock, clockFrom } from '../components/ArrivalsChart.js';
+import { ArrivalsChart, arrivalBars, barText, clock, clockFrom } from '../components/ArrivalsChart.js';
 
 vi.mock('../services/api.js', () => ({
   api: {
@@ -426,6 +426,22 @@ describe('planner traffic from the measured profile', () => {
 });
 
 describe('arrivals chart', () => {
+  it('clears inspection when a shorter profile replaces the chart data', () => {
+    const short = {
+      ...busy,
+      measured_at: '2026-11-29T11:15:00.000Z',
+      arrivals_per_minute: [0, 2],
+      busiest_minute_jobs: 2,
+      busiest_minute_start: '2026-11-29T11:14:00.000Z',
+    };
+    const { rerender } = render(<ArrivalsChart profile={busy} />);
+    const chart = screen.getByRole('img', { name: /^Jobs created per minute from/ });
+    fireEvent.keyDown(chart, { key: 'End' });
+    expect(screen.getByRole('status')).not.toBeEmptyDOMElement();
+    rerender(<ArrivalsChart profile={short} />);
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(screen.getByText(`Busiest: ${clock(Date.parse(short.busiest_minute_start))} to ${clock(Date.parse(short.measured_at))}: 2 jobs`)).toBeInTheDocument();
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.getMetrics).mockResolvedValue({

@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import type { QueueProfile } from '../../../shared/types.js';
 import { formatCount } from '../utils/pluralize.js';
 
@@ -78,6 +78,10 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
   const [announcement, setAnnouncement] = useState('');
   const chartId = useId();
   const { spanMinutes, bars } = arrivalBars(profile);
+  useEffect(() => {
+    setActive(null);
+    setAnnouncement('');
+  }, [profile]);
   if (bars.length === 0) return null;
 
   const top = Math.max(1, ...bars.map((b) => b.peak));
@@ -86,7 +90,7 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
   const end = Date.parse(profile.measured_at);
   const average = trimmed(profile.jobs_per_minute);
   const averageY = HEIGHT - (Math.min(profile.jobs_per_minute, top) / top) * HEIGHT;
-  const shown = active ?? busiestIndex;
+  const shown = active !== null && active < bars.length ? active : busiestIndex;
   const title = spanMinutes === 1 ? 'Jobs created per minute' : `Busiest minute in each ${spanMinutes}-minute span`;
   const busiestText =
     profile.busiest_minute_start === null

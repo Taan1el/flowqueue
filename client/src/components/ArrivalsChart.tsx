@@ -74,12 +74,14 @@ const GAP = 2;
 const HEIGHT = 80;
 
 export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) => {
-  const [active, setActive] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [hovered, setHovered] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState('');
   const chartId = useId();
   const { spanMinutes, bars } = arrivalBars(profile);
   useEffect(() => {
-    setActive(null);
+    setSelected(null);
+    setHovered(null);
     setAnnouncement('');
   }, [profile]);
   if (bars.length === 0) return null;
@@ -90,7 +92,9 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
   const end = Date.parse(profile.measured_at);
   const average = trimmed(profile.jobs_per_minute);
   const averageY = HEIGHT - (Math.min(profile.jobs_per_minute, top) / top) * HEIGHT;
-  const shown = active !== null && active < bars.length ? active : busiestIndex;
+  const validHovered = hovered !== null && hovered < bars.length ? hovered : null;
+  const validSelected = selected !== null && selected < bars.length ? selected : null;
+  const shown = validHovered ?? validSelected ?? busiestIndex;
   const title = spanMinutes === 1 ? 'Jobs created per minute' : `Busiest minute in each ${spanMinutes}-minute span`;
   const busiestText =
     profile.busiest_minute_start === null
@@ -101,20 +105,21 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
     const box = e.currentTarget.getBoundingClientRect();
     if (box.width <= 0) return;
     const index = Math.floor(((e.clientX - box.left) / box.width) * bars.length);
-    setActive(Math.min(bars.length - 1, Math.max(0, index)));
+    setHovered(Math.min(bars.length - 1, Math.max(0, index)));
   };
 
   const keyAt = (e: React.KeyboardEvent<SVGSVGElement>) => {
     let next: number;
     switch (e.key) {
-      case 'ArrowLeft': next = Math.max(0, shown - 1); break;
-      case 'ArrowRight': next = Math.min(bars.length - 1, shown + 1); break;
+      case 'ArrowLeft': next = Math.max(0, (validSelected ?? busiestIndex) - 1); break;
+      case 'ArrowRight': next = Math.min(bars.length - 1, (validSelected ?? busiestIndex) + 1); break;
       case 'Home': next = 0; break;
       case 'End': next = bars.length - 1; break;
       default: return;
     }
     e.preventDefault();
-    setActive(next);
+    setSelected(next);
+    setHovered(null);
     setAnnouncement(barText(bars[next], spanMinutes, end));
   };
 
@@ -135,7 +140,7 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
           aria-label={`${title} from ${clockFrom(bars[0].start, end)} to ${clock(end)}: ${busiestText}, average ${average} per minute. The table below lists every bar.`}
           aria-describedby={`${chartId}-help ${chartId}-current`}
           onPointerMove={pointAt}
-          onPointerLeave={() => setActive(null)}
+          onPointerLeave={() => setHovered(null)}
           onKeyDown={keyAt}
         >
           <line className="arrivals-baseline" x1={0} x2={width} y1={HEIGHT} y2={HEIGHT} vectorEffect="non-scaling-stroke" />
@@ -170,7 +175,7 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
       </div>
       <p id={`${chartId}-help`} className="sr-only">Use left and right arrow keys to inspect bars. Home and End jump to the first and last bar.</p>
       <p className="arrivals-readout">
-        <span id={`${chartId}-current`}>{active === null ? `Busiest: ${barText(bars[shown], spanMinutes, end)}` : barText(bars[shown], spanMinutes, end)}</span>
+        <span id={`${chartId}-current`}>{validHovered === null && validSelected === null ? `Busiest: ${barText(bars[shown], spanMinutes, end)}` : barText(bars[shown], spanMinutes, end)}</span>
         <span className="arrivals-key">
           <span className="arrivals-key-line" />
           {`average ${average} per minute`}

@@ -520,6 +520,11 @@ describe('arrivals chart', () => {
     const lastAnnouncement = announcement.textContent;
     fireEvent.pointerMove(chart, { clientX: 0 });
     expect(announcement).toHaveTextContent(lastAnnouncement!);
+    fireEvent.pointerLeave(chart);
+    expect(chart.querySelectorAll('rect')[8]).toHaveClass('is-shown');
+    expect(within(panel).getAllByText(`${clock(Date.parse('2026-11-29T10:59:00.000Z'))} to ${clock(Date.parse('2026-11-29T11:00:00.000Z'))}: 1 job`)).toHaveLength(2);
+    fireEvent.keyDown(chart, { key: 'ArrowLeft' });
+    expect(announcement).toHaveTextContent(`${clock(Date.parse('2026-11-29T10:58:00.000Z'))} to ${clock(Date.parse('2026-11-29T10:59:00.000Z'))}: 1 job`);
   });
 
   it('goes back to the busiest bar when the window changes under a keyboard selection', async () => {

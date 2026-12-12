@@ -1,6 +1,6 @@
 {
   "name": "flowqueue",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "Background job queue with capacity-aware workers, retries, dead letters and signed webhooks",

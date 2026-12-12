@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-12
+
 ### Added
 - A Planner tab under the jobs table. For the selected queue it estimates average slots in use, the capacity for 80% use, runs per job and the dead-letter share from jobs per minute, run time and failed-run share, and lists the retry schedule with the worker's 0 or 1 second jitter. It warns when the queue cannot keep up, when runs outlast the lease and when the worker's poll settings limit starts. Capacity and runs per job can be saved to the queue; the schedule exports as CSV and the plan as JSON.
 - `GET /api/queues/:id/profile` reports what a queue did over a trailing window (5 to 1440 minutes, default 60): jobs created per minute, finished and failed runs, the failed-run share and the average run time. The in-browser demo answers the same call from its own jobs.
@@ -15,23 +17,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The queue profile returns `arrivals_per_minute`, the jobs created in each minute of the window (oldest first), and `measured_at`, the end of the window. The planner draws them as a bar chart under the measured summary with the average rate as a dashed line; over 24 hours each bar is the busiest minute of a 24-minute span. Hovering a bar names its time and count, and the bars are also listed in a table. Quiet windows show no chart.
 - The arrivals chart can be read from the keyboard. Tab focuses it with the accent outline, the left and right arrow keys step through the bars, Home and End jump to the first and last, and the time and count of the bar reached are announced to screen readers. Switching the window or the queue starts again from the busiest bar.
 - `planRetrySchedule` and `planCapacity` in `shared/queue-logic.ts`, built on the same backoff and dead-letter rules as the worker.
-- Automated accessibility tests for the queue tabs, jobs table, dead letters, webhooks and enqueue tabs, event log and job inspector, using axe with the WCAG 2 A and AA rules. Color contrast is skipped in jsdom and checked separately.
-- A test that checks every scrollable table, code block and the event log can be reached and named from the keyboard.
 - The in-browser demo starts billing-webhooks with a day of finished charge webhooks: quieter at night, busier around midday, a renewal burst about 40 minutes ago and a nightly billing run seven hours ago, with a few rate-limited first runs that succeed after the queue backoff. The planner's arrivals chart and busiest-minute sizing now have real traffic to measure in the demo. The server's sample data is unchanged.
-
-- Newer and Older buttons under the jobs table step through every matching job 50 at a time, using the `offset` the jobs API already accepts; the note above the table names the range shown ("Showing 51 to 100, newest first."). Changing a filter returns to the newest page, and the event log keeps showing the newest activity while an older page is open. The in-browser demo accepts `limit` and `offset` with the server's bounds.
+- Newer and Older buttons under the jobs table step through every matching job 50 at a time; the note above the table names the range shown ("Showing 51 to 100, newest first."). The buttons page with a cursor, so an open older page holds its rows while jobs arrive and its range moves down ("Showing 53 to 102"). Changing a filter returns to the newest page, the event log keeps showing the newest activity while an older page is open, and a refresh of the same page keeps the table's scroll position. The in-browser demo accepts `limit` and `offset` with the server's bounds.
 - `GET /api/jobs` accepts a `cursor` taken from `meta.next_cursor` and returns the jobs after that one, newest first. Unlike `offset`, a cursor page keeps the same jobs while new ones arrive. Responses report `meta.offset`, the position of the first job, also for cursor requests, and `meta.next_cursor`, which is null on the last page. A cursor with an offset, or a cursor that is not valid, is a 400. The in-browser demo applies the same rules.
+- The demo page has a description, a theme color, social sharing tags and a favicon.
+
+### Changed
+- The jobs table scrolls inside its own frame with a sticky header, so the dead letters, webhooks, enqueue and planner tabs stay about one screen below the list however many jobs match.
+- When more jobs match than the table holds, the note above it says so ("593 jobs match the filters. Showing the newest 50."), and a single match reads "1 job matches".
+- New visual identity: the dashboard is now an operator console. Queues are vertical tabs on the left, the selected queue's jobs fill the middle, and a newest-first event log runs down the right. Dead letters, webhook deliveries and the enqueue form moved into tabs under the jobs table, and the stats strip became a single telemetry line. Text is set in JetBrains Mono and Lexend on a pale green-grey page with square corners, hairline rules and square status marks. The tabs can be moved between with the arrow keys.
 
 ### Fixed
 - At phone width the jobs table no longer breaks job names one or two letters per line or cuts off its right-hand columns. Names wrap only after an underscore, dot or dash, the queue and run time move under the job name, and Replay shows only its icon, so the table fits a 390 px screen without sideways scrolling.
 - The queue profile reports jobs per minute with four decimals instead of two, so a few jobs over a long window (3 in 24 hours is 0.0021) no longer read as 0 per minute or prefill the planner with 0.
 - The jobs table, the attempts table and the payload, result and error blocks in the job inspector can now be scrolled with the keyboard on narrow screens, with a name for screen readers and the accent focus outline.
-
-### Changed
-- The jobs table's Newer and Older buttons page with the cursor, so an open older page holds its rows while jobs arrive and its range moves down ("Showing 53 to 102") instead. A refresh of the same page keeps the table's scroll position.
-- The jobs table scrolls inside its own frame with a sticky header, so the dead letters, webhooks, enqueue and planner tabs stay about one screen below the list however many jobs match.
-- When more jobs match than the table holds, the note above it says so ("593 jobs match the filters. Showing the newest 50."), and a single match reads "1 job matches".
-- New visual identity: the dashboard is now an operator console. Queues are vertical tabs on the left, the selected queue's jobs fill the middle, and a newest-first event log runs down the right. Dead letters, webhook deliveries and the enqueue form moved into tabs under the jobs table, and the stats strip became a single telemetry line. Text is set in JetBrains Mono and Lexend on a pale green-grey page with square corners, hairline rules and square status marks.
 
 ## [1.0.0] - 2026-10-02
 

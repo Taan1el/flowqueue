@@ -7,6 +7,8 @@ interface HeaderProps {
   onToggleAutoRefresh: () => void;
   onRefresh: () => void;
   onEnqueue: () => void;
+  /** Workspace view: no live queue to refresh or enqueue to. */
+  workspace?: boolean;
   children?: React.ReactNode;
 }
 
@@ -16,6 +18,7 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleAutoRefresh,
   onRefresh,
   onEnqueue,
+  workspace = false,
   children,
 }) => (
   <header className="app-header">
@@ -27,7 +30,7 @@ export const Header: React.FC<HeaderProps> = ({
         </p>
       </div>
 
-      <div className="header-actions">
+      {!workspace && <div className="header-actions">
         <label className="checkbox-field">
           <input type="checkbox" checked={autoRefresh} onChange={onToggleAutoRefresh} />
           Refresh every 3 s
@@ -40,7 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
           <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
           Enqueue job
         </button>
-      </div>
+      </div>}
     </div>
     {children}
   </header>

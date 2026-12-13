@@ -1,0 +1,246 @@
+/* Local-first layer: workspace bar, import dialog, update notice, history views. */
+
+.workspace-bar {
+  background-color: var(--surface);
+  border-bottom: 1px solid var(--rule);
+}
+
+.workspace-bar > * {
+  max-width: var(--page-max);
+  margin-inline: auto;
+  padding-inline: var(--page-pad);
+}
+
+.workspace-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--step);
+  padding-block: var(--step) 0.25rem;
+}
+
+.workspace-mode {
+  flex: 0 1 220px;
+}
+
+.workspace-note {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-2);
+  max-width: 100ch;
+  padding-block: 0.25rem;
+}
+
+p.is-bad {
+  color: var(--bad);
+}
+
+.workspace-status {
+  min-height: 0;
+}
+
+.workspace-bar .link-btn {
+  min-height: 44px;
+}
+
+.update-notice .demo-bar-inner {
+  gap: 0.75rem;
+}
+
+.update-notice .btn {
+  min-height: 44px;
+}
+
+/* Floating dialog: the only element here with a shadow, like the job inspector drawer. */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 1.5rem 1rem;
+  overflow-y: auto;
+  background-color: rgba(11, 31, 29, 0.4);
+}
+
+.modal-content {
+  width: min(520px, 100%);
+  background-color: var(--surface);
+  border: 1px solid var(--rule-strong);
+  box-shadow: 0 8px 24px rgba(11, 31, 29, 0.14);
+}
+
+.modal-content.modal-wide {
+  width: min(760px, 100%);
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--step);
+  padding: 0.5rem 0.5rem 0.5rem 1.25rem;
+  border-bottom: 1px solid var(--rule);
+}
+
+.modal-header h3 {
+  font-family: var(--font-heading);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  background: none;
+  border: 1px solid transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.modal-close:hover {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+
+.modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--step);
+  padding: 1.25rem;
+  font-size: 13px;
+}
+
+.modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-top: var(--step);
+  border-top: 1px solid var(--rule);
+}
+
+.field input[type="file"] {
+  min-height: 44px;
+  width: 100%;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--rule-strong);
+  background-color: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.import-fields {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 0;
+}
+
+.import-status p + p {
+  margin-top: 0.4rem;
+}
+
+.problem-box {
+  border-left: 3px solid var(--warn);
+  padding: 0.25rem 0 0.25rem 0.75rem;
+  font-size: 13px;
+}
+
+.problem-box.is-bad {
+  border-left-color: var(--bad);
+  color: var(--ink);
+}
+
+.problem-list,
+.log-problems {
+  margin: 0.4rem 0 0;
+  padding-left: 1.1rem;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.problem-list {
+  max-height: 14rem;
+  overflow-y: auto;
+}
+
+.log-problems {
+  grid-column: 1 / -1;
+  color: var(--ink-2);
+}
+
+.empty-workspace {
+  grid-area: auto;
+  grid-column: 1 / -1;
+  max-width: 80ch;
+}
+
+.empty-workspace .planner-actions {
+  margin-top: var(--step);
+}
+
+.attempts-table {
+  max-width: 520px;
+}
+
+.history-plan {
+  margin-top: 1.5rem;
+}
+
+.history-plan-fields {
+  grid-template-columns: repeat(2, minmax(0, 220px));
+}
+
+.backlog {
+  margin-bottom: var(--step);
+}
+
+.backlog-svg {
+  display: block;
+  width: 100%;
+  max-width: 760px;
+  height: 180px;
+  border: 1px solid var(--rule);
+  background-color: var(--surface);
+  overflow: visible;
+}
+
+.backlog-base {
+  stroke: var(--rule-strong);
+  stroke-width: 1;
+}
+
+.backlog-line {
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.backlog-tick {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  fill: var(--ink-2);
+}
+
+.backlog-scale {
+  margin-top: 0.25rem;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+@media (max-width: 640px) {
+  .import-fields,
+  .history-plan-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace-mode {
+    flex-basis: 100%;
+  }
+}

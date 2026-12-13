@@ -1,6 +1,6 @@
-﻿import React, { useState, useEffect, useCallback, useRef } from 'react';
+﻿import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { TriangleAlert } from 'lucide-react';
-import { api } from './services/index.js';
+import { api, isDemoMode } from './services/index.js';
 import type { QueueWithStats } from './services/index.js';
 import type { Job, JobPriority, JobStatus, QueueMetrics, WebhookDelivery, WebhookSubscription } from '../../shared/types.js';
 import { Header } from './components/Header.js';
@@ -14,6 +14,9 @@ import { DeadLetters } from './components/DeadLetters.js';
 import { WebhookPanel } from './components/WebhookPanel.js';
 import { JobInspector } from './components/JobInspector.js';
 import { Planner } from './components/Planner.js';
+import { WorkspaceBar } from './components/WorkspaceBar.js';
+import { HistoryConsole, type ImportKind } from './components/HistoryConsole.js';
+import { initializeWorkspace, subscribeWorkspace, workspaceState } from './local/historyWorkspace.js';
 import { formatCount } from './utils/pluralize.js';
 import './App.css';
 
@@ -62,6 +65,14 @@ export const App: React.FC = () => {
   const [enqueueRequests, setEnqueueRequests] = useState(0);
   const queueSelectRef = useRef<HTMLSelectElement>(null);
   const loadSeq = useRef(0);
+
+  // The Pages build can switch to a workspace of imported job history; the sample dashboard then pauses.
+  const workspace = useSyncExternalStore(subscribeWorkspace, workspaceState, workspaceState);
+  const inWorkspace = isDemoMode && workspace.mode === 'workspace';
+  const [importing, setImporting] = useState<ImportKind | null>(null);
+  useEffect(() => {
+    if (isDemoMode) void initializeWorkspace().catch(() => undefined);
+  }, []);
   const cursor = pageCursors.at(-1);
 
   const loadData = useCallback(async () => {
@@ -115,12 +126,12 @@ export const App: React.FC = () => {
 
   // Poll so queue depth and job states stay current.
   useEffect(() => {
-    if (!autoRefresh) return;
+    if (!autoRefresh || inWorkspace) return;
     const interval = setInterval(() => {
       loadData();
     }, 3000);
     return () => clearInterval(interval);
-  }, [autoRefresh, loadData]);
+  }, [autoRefresh, inWorkspace, loadData]);
 
   const handleTogglePause = async (queueId: string, currentPaused: boolean) => {
     try {
@@ -176,7 +187,8 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-container">
-      <DemoBanner onReset={loadData} />
+      {!inWorkspace && <DemoBanner onReset={loadData} />}
+      {isDemoMode && <WorkspaceBar importing={importing} onImporting={setImporting} />}
 
       <Header
         loading={loading}
@@ -184,10 +196,14 @@ export const App: React.FC = () => {
         autoRefresh={autoRefresh}
         onToggleAutoRefresh={() => setAutoRefresh((prev) => !prev)}
         onEnqueue={focusEnqueueForm}
+        workspace={inWorkspace}
       >
-        <StatsBar metrics={metrics} />
+        {!inWorkspace && <StatsBar metrics={metrics} />}
       </Header>
 
+      {inWorkspace ? (
+        <HistoryConsole data={workspace.data} onImport={setImporting} />
+      ) : (
       <main className="console">
         {error && (
           <div className="alert console-alert">
@@ -296,6 +312,7 @@ export const App: React.FC = () => {
           <EventLog jobs={logJobs} deliveries={webhookDeliveries} />
         </aside>
       </main>
+      )}
 
       <footer className="app-footer">
         <div>FlowQueue &middot; MIT License</div>
@@ -304,7 +321,7 @@ export const App: React.FC = () => {
         </a>
       </footer>
 
-      <JobInspector jobId={inspectedJobId} onClose={() => setInspectedJobId(null)} onJobUpdated={loadData} />
+      {!inWorkspace && <JobInspector jobId={inspectedJobId} onClose={() => setInspectedJobId(null)} onJobUpdated={loadData} />}
     </div>
   );
 };

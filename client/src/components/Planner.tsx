@@ -10,12 +10,54 @@ import { formatCount } from '../utils/pluralize.js';
 import { downloadFile } from '../utils/download.js';
 import { ArrivalsChart } from './ArrivalsChart.js';
 
+/** Where the measured numbers come from when it is not a live queue: an imported job history. */
+export interface PlannerSource {
+  windows: { minutes: number; label: string }[];
+  defaultWindow: number;
+  loadProfile: (windowMinutes: number) => Promise<QueueProfile>;
+  /** One sentence that says what was measured. */
+  describe: (profile: QueueProfile, windowMinutes: number) => string;
+  /** Shown while the profile loads. */
+  loading: (windowMinutes: number) => string;
+}
+
+/** What the planner resolved from its fields, handed to the extra sections of a source. */
+export interface PlanContext {
+  /** The planner's own result for the fields as typed. */
+  plan: CapacityPlan;
+  steps: RetryStep[];
+  /** Jobs per minute and the busiest measured minute above it, when there is one. */
+  arrivalsPerMinute: number;
+  burst: number | null;
+  runSeconds: number;
+  failureRate: number;
+  maxRuns: number;
+  backoffSec: number;
+  slots: number;
+  profile: QueueProfile | null;
+}
+
+/** Sections a source adds under the planner's own, and what it adds to the exported plan. */
+export interface PlannerExtra {
+  render: (context: PlanContext) => React.ReactNode;
+  exportBody: (context: PlanContext) => Record<string, unknown>;
+  /** Extra downloads offered next to the planner's own. */
+  downloads?: (context: PlanContext) => { label: string; fileName: string; text: string; type: string }[];
+}
+
 interface PlannerProps {
   queue: QueueWithStats | undefined;
   onApplied: () => void;
+  /** Take the measured numbers from here instead of the live queue. The plan then cannot be saved to a queue. */
+  source?: PlannerSource;
+  /** Fields typed in earlier, restored as if they had just been typed. */
+  initialValues?: Partial<Record<FieldId, string>>;
+  /** Called with every field typed in, whenever one changes. */
+  onValuesChange?: (changed: Partial<Record<FieldId, string>>) => void;
+  extra?: PlannerExtra;
 }
 
-type FieldId =
+export type FieldId =
   | 'concurrency'
   | 'maxRuns'
   | 'backoff'
@@ -114,6 +156,9 @@ export function burstRate(profile: QueueProfile): number | null {
   return profile.busiest_minute_jobs > profile.jobs_per_minute ? profile.busiest_minute_jobs : null;
 }
 
+/** A queue name made safe for a file name: letters, digits, dots, dashes and underscores. */
+export const fileStem = (name: string) => name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'queue';
+
 export function scheduleCsv(steps: RetryStep[]): string {
   const header = 'failed_run,next_run,wait_min_s,wait_max_s,elapsed_min_s,elapsed_max_s';
   const rows = steps.map((s) =>
@@ -122,7 +167,7 @@ export function scheduleCsv(steps: RetryStep[]): string {
   return `${[header, ...rows].join('\n')}\n`;
 }
 
-export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
+export const Planner: React.FC<PlannerProps> = ({ queue, onApplied, source, initialValues, onValuesChange, extra }) => {
   const [values, setValues] = useState<Record<FieldId, string>>(() => ({
     concurrency: String(queue?.concurrency ?? 5),
     maxRuns: String(queue?.max_retries ?? 3),
@@ -131,23 +176,39 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
     lease: '60',
     pollMs: '1000',
     batchSize: '5',
+    ...initialValues,
   }));
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [profile, setProfile] = useState<
     { state: 'loading' } | { state: 'ready'; data: QueueProfile } | { state: 'error'; message: string }
   >({ state: 'loading' });
-  const [windowMinutes, setWindowMinutes] = useState(60);
+  const [windowMinutes, setWindowMinutes] = useState(source?.defaultWindow ?? 60);
   const queueId = queue?.id;
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
+  const windows = source?.windows ?? PROFILE_WINDOWS;
   // Fields the person has typed in; a profile that arrives later leaves them alone.
-  const edited = useRef(new Set<FieldId>());
+  const edited = useRef(new Set<FieldId>(Object.keys(initialValues ?? {}) as FieldId[]));
+  const lastReported = useRef(JSON.stringify(initialValues ?? {}));
+  const onValuesChangeRef = useRef(onValuesChange);
+  onValuesChangeRef.current = onValuesChange;
+
+  useEffect(() => {
+    const changed: Partial<Record<FieldId, string>> = {};
+    for (const id of edited.current) changed[id] = values[id];
+    const text = JSON.stringify(changed);
+    if (text === lastReported.current) return;
+    lastReported.current = text;
+    onValuesChangeRef.current?.(changed);
+  }, [values]);
 
   useEffect(() => {
     if (!queueId) return;
     let live = true;
     (async () => {
       try {
-        const data = await api.getQueueProfile(queueId, windowMinutes);
+        const data = await (sourceRef.current ? sourceRef.current.loadProfile(windowMinutes) : api.getQueueProfile(queueId, windowMinutes));
         if (!live) return;
         setProfile({ state: 'ready', data });
         // Prefill traffic from what the queue did, except fields already typed in. A field the
@@ -204,6 +265,21 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
   }
 
   const ok = 'plan' in result;
+  const profileData = profile.state === 'ready' ? profile.data : null;
+  const context: PlanContext | null = ok
+    ? {
+        plan: result.plan,
+        steps: result.steps,
+        arrivalsPerMinute: Number(values.arrivals),
+        burst,
+        runSeconds: Number(values.runSeconds),
+        failureRate: Number(values.failurePercent) / 100,
+        maxRuns: Number(values.maxRuns),
+        backoffSec: Number(values.backoff),
+        slots: Number(values.concurrency),
+        profile: profileData,
+      }
+    : null;
   const measured = profile.state === 'ready' ? measuredValues(profile.data) : {};
   const measuredEntries = Object.entries(measured) as [TrafficField, string][];
   const usingMeasured = measuredEntries.every(([id, v]) => Number(values[id]) === Number(v));
@@ -271,8 +347,9 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
       },
       retry_schedule: result.steps,
       ...(profile.state === 'ready' ? { measured: profile.data } : {}),
+      ...(extra && context ? extra.exportBody(context) : {}),
     };
-    downloadFile(`${queue.name}-plan.json`, `${JSON.stringify(body, null, 2)}\n`, 'application/json');
+    downloadFile(`${fileStem(queue.name)}-plan.json`, `${JSON.stringify(body, null, 2)}\n`, 'application/json');
   };
 
   const last = ok ? result.steps[result.steps.length - 1] : undefined;
@@ -293,14 +370,15 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
         {`Plan retries and capacity for ${queue.name}`}
       </h3>
       <p className="section-note">
-        Steady-traffic averages, with each run failing on its own at the rate you enter. Nothing changes on the queue until you
-        save.
+        {source
+          ? 'Steady-traffic averages, with each run failing on its own at the rate you enter. The sections after the retry schedule use the busiest minute, the busiest day and the run times of your file.'
+          : 'Steady-traffic averages, with each run failing on its own at the rate you enter. Nothing changes on the queue until you save.'}
       </p>
 
       <fieldset className="planner-window">
         <legend className="field-label">Measure traffic over</legend>
         <div className="segmented">
-          {PROFILE_WINDOWS.map((w) => (
+          {windows.map((w) => (
             <button key={w.minutes} type="button" aria-pressed={windowMinutes === w.minutes} onClick={() => chooseWindow(w.minutes)}>
               {w.label}
             </button>
@@ -310,10 +388,12 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
 
       <div className="planner-measured">
         <p className="section-note" role="status">
-          {profile.state === 'loading' && `Loading what ${queue.name} did in ${windowText(windowMinutes)}.`}
+          {profile.state === 'loading' &&
+            (source ? source.loading(windowMinutes) : `Loading what ${queue.name} did in ${windowText(windowMinutes)}.`)}
           {profile.state === 'error' &&
             `Could not load measured traffic (${profile.message}), so traffic below uses example values.`}
-          {profile.state === 'ready' && profileSummary(profile.data, queue.name)}
+          {profile.state === 'ready' &&
+            (source ? source.describe(profile.data, windowMinutes) : profileSummary(profile.data, queue.name))}
         </p>
         {(measuredEntries.length > 0 || burst !== null) && (
           <div className="planner-measured-actions">
@@ -349,7 +429,7 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
         )}
       </div>
 
-      {profile.state === 'ready' && profile.data.jobs_created > 0 && Array.isArray(profile.data.arrivals_per_minute) && (
+      {profile.state === 'ready' && profile.data.jobs_created > 0 && Array.isArray(profile.data.arrivals_per_minute) && profile.data.arrivals_per_minute.length > 0 && (
         <ArrivalsChart profile={profile.data} />
       )}
 
@@ -467,18 +547,21 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
               Number(values.lease)
             )} before a poll takes it back, then follows the same schedule without jitter.`}
           </p>
+          {extra && context && extra.render(context)}
         </>
       )}
 
       <div className="planner-actions">
-        <button type="button" className="btn btn-primary" disabled={!ok || unchanged || saving} onClick={apply}>
-          {saving ? 'Saving' : `Save capacity and runs to ${queue.name}`}
-        </button>
+        {!source && (
+          <button type="button" className="btn btn-primary" disabled={!ok || unchanged || saving} onClick={apply}>
+            {saving ? 'Saving' : `Save capacity and runs to ${queue.name}`}
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-secondary"
           disabled={!ok}
-          onClick={() => ok && downloadFile(`${queue.name}-retry-schedule.csv`, scheduleCsv(result.steps), 'text/csv')}
+          onClick={() => ok && downloadFile(`${fileStem(queue.name)}-retry-schedule.csv`, scheduleCsv(result.steps), 'text/csv')}
         >
           <Download size={16} strokeWidth={1.75} aria-hidden="true" />
           Export schedule CSV
@@ -487,8 +570,19 @@ export const Planner: React.FC<PlannerProps> = ({ queue, onApplied }) => {
           <Download size={16} strokeWidth={1.75} aria-hidden="true" />
           Export plan JSON
         </button>
+        {extra && context && extra.downloads?.(context).map((d) => (
+          <button
+            key={d.fileName}
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => downloadFile(d.fileName, d.text, d.type)}
+          >
+            <Download size={16} strokeWidth={1.75} aria-hidden="true" />
+            {d.label}
+          </button>
+        ))}
       </div>
-      <p className="section-note">Backoff base is set when a queue is created, so saving keeps the current one.</p>
+      {!source && <p className="section-note">Backoff base is set when a queue is created, so saving keeps the current one.</p>}
       {feedback && <output className={`form-feedback${feedback.ok ? '' : ' is-error'}`}>{feedback.text}</output>}
     </div>
   );

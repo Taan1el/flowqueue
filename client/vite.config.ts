@@ -1,6 +1,7 @@
 /// <reference types="vitest" />
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import { localFirstBuild } from './localBuild.js';
 
 // `npm run build:pages` builds with --mode pages: assets are served from
 // /flowqueue/ on GitHub Pages and the dashboard runs against the in-browser
@@ -10,7 +11,23 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
 
   return {
-    plugins: [react()],
+    plugins: [
+      react(),
+      // The Pages build is a local-first app: a Content-Security-Policy with no
+      // external hosts, a web app manifest and an offline service worker.
+      ...(isPagesBuild
+        ? [
+            localFirstBuild({
+              base: '/flowqueue/',
+              id: 'flowqueue',
+              name: 'FlowQueue',
+              description: 'Size and tune a job queue from your own job history, in this browser.',
+            }),
+          ]
+        : []),
+    ],
+    // Fonts stay files, never data: URIs, so the policy can forbid data: fonts.
+    build: { assetsInlineLimit: isPagesBuild ? 0 : undefined },
     base: isPagesBuild ? '/flowqueue/' : '/',
     define: {
       'import.meta.env.VITE_DEMO_MODE': JSON.stringify(isPagesBuild ? 'true' : 'false'),

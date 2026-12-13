@@ -6,9 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-13
+
+### Added
+- The Pages build has a Data source switch between Sample data and Your workspace. The sample demo works as before and is never overwritten; the workspace holds what you import. A line under the switch always says that data stays in this browser and that the page plans from files, does not sit in front of live queues and cannot deliver webhooks.
+- Import a job history CSV (`job_id,queue,enqueued_at,started_at,finished_at,status,attempts`, optional `priority`) or a durations file (one `duration_ms` per line, with the jobs per minute and busiest minute typed in by hand). Times are ISO 8601 or epoch milliseconds, a byte order mark, CRLF line ends and quoted values are read, and a minority of bad rows is skipped and listed with its real line number. A file where half the rows or more are bad is refused with the first problem. Files over 25 MB or 400,000 rows are refused with a message that names the limit, and files over 256 KB are read in a worker.
+- Per queue, an import measures the jobs per minute and the busiest minute, run time at p50, p95 and p99, the failed-run share, the dead share, the attempts per job and the wait of jobs that ran once. The workspace keeps these totals, not the rows.
+- The planner can be fed from an import: busiest hour, busiest day or the whole history fill jobs per minute, run time and failed runs, and the busiest minute can size the plan. New sections answer how many slots keep the 95th percentile wait under a target at the busiest minute, how large a backlog builds over the busiest 24 hours at the chosen Capacity, how long a burst of a given size takes to clear and how long a job that keeps failing takes to be dead-lettered at the median and 95th percentile run time.
+- The plan exports as JSON with its inputs, the measured numbers and the recommendations; the retry schedule and the backlog over the day export as CSV.
+- The workspace is saved in IndexedDB with a versioned schema, writes that other tabs cannot overwrite unseen, and a readable message with a working Clear workspace when the saved data cannot be read. Planner settings are saved per queue. Export workspace and Import job history > Workspace file back it up and restore it, an import that replaces saved queues or the whole workspace says what it replaces before it does, and a quiet reminder asks for a backup after changes.
+- The Pages build has a Content-Security-Policy that allows no other hosts, a web app manifest and an offline service worker. The app page is fetched from the network first with the cached copy as the offline fallback, a new version is offered with a "A new version is ready." notice and a Reload button, and the page never reloads by itself.
+
 ### Fixed
 - On a touch screen, tapping or dragging across the arrivals chart selects a bar, and the readout keeps its time and count after the finger lifts instead of jumping back to the busiest bar. The arrow keys then step on from that bar.
 - A bar reached with the arrow keys stays selected when the mouse passes over the chart and leaves again; hovering shows other bars only while the pointer is over them.
+- Exported plan and schedule files get a safe file name when a queue name holds characters such as a slash.
 
 ## [1.1.0] - 2026-12-12
 

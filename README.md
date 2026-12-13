@@ -12,6 +12,28 @@ It is meant for teams that want a small, inspectable queue next to their applica
 
 The demo runs entirely in your browser. A small in-page engine applies the same queue rules as the server (slot reservation, backoff, dead-lettering, replay and the dashboard metrics come from `shared/queue-logic.ts`) over a fixed set of sample queues, jobs and webhook deliveries. billing-webhooks also starts with a day of finished charge webhooks (quiet at night, busier around midday, a renewal burst about 40 minutes ago and a nightly billing run seven hours ago, with a few rate-limited first runs that succeed on retry), so the planner has real traffic to measure. The history is the same on every load. Nothing is sent over the network.
 
+## Use it with your own data
+
+The Pages build is also a local tool for sizing and tuning a queue from your own job history. Open the demo, choose **Your workspace** under Data source and import a file. There is no server, no account and no key.
+
+**What to import.**
+- A job history CSV with one row per finished job and the header `job_id,queue,enqueued_at,started_at,finished_at,status,attempts`, plus an optional `priority` column. Columns may come in any order and extra columns are ignored. `status` is `ok`, `failed` or `dead`. Times are ISO 8601 or epoch milliseconds; a time with no zone is read as UTC. `started_at` and `finished_at` are those of the last run, so a run is `finished_at` minus `started_at`, and a job that ran once waited `started_at` minus `enqueued_at`. A byte order mark, CRLF line ends and quoted values (also with line breaks inside them) are fine.
+- Or a durations file with one `duration_ms` number per line (the `duration_ms` header line is optional). It has no arrival times, so you can enter the jobs per minute and the jobs in the busiest minute by hand.
+
+A minority of bad rows is skipped and listed with its line number in the file; a file where half the rows or more are bad is refused with the first problem. Files up to 25 MB (about 400,000 rows) are accepted, with a message that names the limit when a file is over it, and files over 256 KB are read in a worker so the page stays responsive. Importing a queue again replaces it after the import dialog says which saved queues it replaces.
+
+**What you get.** For each queue: the jobs per minute and the busiest minute, run time at p50, p95 and p99, the share of runs that failed, the share of jobs that ended dead, the attempts per job and the wait of jobs that ran once. The existing planner is then filled from the file (busiest hour, busiest day or the whole history) and answers four questions:
+- how many slots keep the 95th percentile wait under a target at the busiest minute (Erlang C, scaled for the spread of your run times, counting retries as extra runs);
+- how large a backlog builds over the busiest 24 hours of your history at the Capacity you set, minute by minute;
+- how long a burst of a chosen size takes to clear while steady traffic goes on;
+- how long a job that keeps failing takes to reach the dead letters with the worker's backoff, at the median and the 95th percentile run time.
+
+The plan exports as JSON (inputs, measured numbers and recommendations), the retry schedule as CSV and the backlog over the day as CSV.
+
+**What stays on your machine.** Files are read in the browser and never uploaded. The workspace (what each import measured, not the rows, plus the planner settings you typed) is saved in this browser's IndexedDB. **Export workspace** writes it to a file and **Import job history > Workspace file** restores it; the page reminds you to back up after changes, and **Clear workspace** removes it. Sample data keeps working as before and is never touched by the workspace. The built page has a Content-Security-Policy that allows no other hosts, and it works offline after the first visit; a new version is offered with a Reload button and never applied on its own.
+
+**What this is not.** It plans from files you give it. It does not sit in front of live queues and it cannot deliver webhooks from a browser. The wait and backlog figures are estimates from averages, the busiest minute and your run-time spread, not a replay of every job.
+
 ## Screenshot
 
 ![Operator console with queue tabs on the left, the jobs table in the middle and the event log on the right](docs/screenshots/01-dashboard.png)
@@ -28,6 +50,7 @@ More screenshots: [the job inspector](docs/screenshots/02-job-inspector.png), [d
 - **Idempotency keys.** Enqueueing with a key that already exists returns the existing job instead of creating a second one.
 - **Signed webhooks.** `job.completed`, `job.failed` and `job.dlq` are posted to subscribed endpoints with an `X-FlowQueue-Signature` HMAC-SHA256 header. Every delivery is logged with status, duration and signature.
 - **Retry and capacity planner.** For the selected queue, enter jobs per minute, run time and the share of runs that fail to see the average slots in use, the capacity that keeps use at or under 80%, the share of jobs that end in the dead letters, and the full retry schedule with the worker's jitter. It warns when the queue cannot keep up, when runs outlast the lease, and when the worker's poll settings cap the start rate. The traffic fields start from what the queue did over a window picked above the summary (the last 15 minutes, hour or 24 hours; an hour by default): jobs created per minute, average run time and the share of finished runs that failed, with a button to go back to those measured values after editing. Switching the window reloads the numbers and refills the fields you have not typed in; a field the window has no data for goes back to its example value. When the busiest minute of that window saw more jobs than the average, the planner also shows the slots that minute would need, warns when it would outrun the capacity, and can size the plan for it in one click. A bar chart under the summary shows the jobs created in each minute of the window with the average as a dashed line, so the busiest minute can be read against the rest of the traffic; over 24 hours each bar is the busiest minute of a 24-minute span. Hovering a bar names its time and count, and on a touch screen a tap or drag selects a bar that stays in the readout after the finger lifts; from the keyboard, Tab focuses the chart, the left and right arrow keys step through the bars and Home and End jump to the first and last, with each bar read out to screen readers. A table lists every bar. Capacity and runs per job can be saved to the queue, and the schedule and plan (with the measured profile) export as CSV and JSON. The numbers are steady-state averages and assume each run fails independently; the busiest-minute row is the same average taken over that one minute, not a queueing simulation.
+- **Job history planner.** Import a job history CSV or a durations file in the Pages build and size a queue from it: slots for a wait target, the backlog over the busiest day, burst drain time and dead-letter timing, all in the browser. See [Use it with your own data](#use-it-with-your-own-data).
 - **Console.** A one-line telemetry bar, vertical queue tabs with depth, in-flight counts against capacity and pause controls, a jobs table with filters, search and Newer / Older pages of 50, a live event log (newest first), tabs under the table for dead letters, webhook deliveries, the enqueue form and the planner, and a job inspector with payload, result and attempts. Set in JetBrains Mono and Lexend with square corners and hairline rules.
 - **Demo mode** for GitHub Pages that needs no server.
 
@@ -128,6 +151,8 @@ server/test/            API, worker, lease, webhook, shared-logic and static-ser
 client/src/
   components/           header, telemetry bar, queue tabs, jobs table, event log, enqueue form, dead letters,
                         webhook panel, job inspector, demo banner
+  local/                the Pages workspace: file readers (CSV, durations), measured stats, planner maths, IndexedDB workspace,
+                        import worker, offline cache and update notice
   services/             api.ts (real), demoApi.ts (browser), index.ts (chooses by build mode)
   demo/engine.ts        in-browser queue engine for the Pages build
   styles/tokens.css     design tokens
@@ -169,9 +194,9 @@ const ok = expected.length === received.length &&
 npm test
 ```
 
-247 tests: 124 on the server (Vitest and Supertest, in-memory SQLite) and 123 in the client (Vitest, React Testing Library). The server tests cover routes and input validation, ordering and capacity, backoff, dead-lettering and replay, leases, signatures and delivery, and check the shared rules against the SQL queries and the planner math. The client tests cover the main flows (filters, enqueueing, pausing, replay, the inspector, webhook tests, polling, planning from the measured profile, its window, its busiest minute and the arrivals chart, saving and exporting a plan) and run the whole app against the demo engine. Tests use fake clocks and injected fetch and timers; none of them sleep.
+350 tests: 124 on the server (Vitest and Supertest, in-memory SQLite) and 226 in the client (Vitest, React Testing Library). The server tests cover routes and input validation, ordering and capacity, backoff, dead-lettering and replay, leases, signatures and delivery, and check the shared rules against the SQL queries and the planner math. The client tests cover the main flows (filters, enqueueing, pausing, replay, the inspector, webhook tests, polling, planning from the measured profile, its window, its busiest minute and the arrivals chart, saving and exporting a plan) and run the whole app against the demo engine. They also cover the job history readers (byte order mark, CRLF, quotes, line numbers of skipped rows, size limits, the import worker and its fallback), the measured stats and the planner recommendations pinned against a synthetic fixture worked out by hand, the plan export read back against a recomputation, the IndexedDB workspace (revision checks, an unreadable record, the workspace file with path-and-value messages), and the Pages build itself (Content-Security-Policy, precache list, network-first page, cache clean-up). Tests use fake clocks and injected fetch and timers; none of them sleep.
 
-The client suite includes automated accessibility checks (axe, WCAG 2 A and AA rules) for the queue tabs, the jobs table, the dead letters, webhooks, enqueue and planner tabs, the event log and the job inspector. jsdom cannot compute colors, so color contrast is checked outside it, from computed values in a real browser.
+The client suite includes automated accessibility checks (axe, WCAG 2 A and AA rules) for the queue tabs, the jobs table, the dead letters, webhooks, enqueue and planner tabs, the event log, the job inspector, the workspace bar, the import dialogs and the history console with its planner. jsdom cannot compute colors, so color contrast is checked outside it, from computed values in a real browser.
 
 CI runs lint, tests, `build` and `build:pages` on Node 22 and 24, then builds the Docker image and checks that the container answers `/api/health` and serves the dashboard.
 

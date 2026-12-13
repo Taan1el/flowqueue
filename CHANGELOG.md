@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- On a touch screen, tapping or dragging across the arrivals chart selects a bar, and the readout keeps its time and count after the finger lifts instead of jumping back to the busiest bar. The arrow keys then step on from that bar.
+- A bar reached with the arrow keys stays selected when the mouse passes over the chart and leaves again; hovering shows other bars only while the pointer is over them.
+
 ## [1.1.0] - 2026-12-12
 
 ### Added

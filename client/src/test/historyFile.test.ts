@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   HISTORY_LIMITS,
   JOB_HEADER,
@@ -9,7 +9,7 @@ import {
   sizeProblem,
   type ImportResult,
 } from '../local/historyFile.js';
-import { importFile } from '../local/historyImport.js';
+import { importFile, WORKER_THRESHOLD_BYTES } from '../local/historyImport.js';
 
 const HEADER = JOB_HEADER.join(',');
 const T = '2026-03-02T10:00:00Z';
@@ -205,6 +205,51 @@ describe('size limits', () => {
   it('reads a chosen file on the page when it is small', async () => {
     const file = new File([[HEADER, row()].join('\r\n')], 'jobs.csv', { type: 'text/csv' });
     expect(ok(await importFile(file, { kind: 'jobs' })).queues[0].jobs).toBe(1);
+  });
+});
+
+describe('large files', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const large = () => {
+    const rows = [HEADER];
+    for (let i = 0; rows.join('\n').length < WORKER_THRESHOLD_BYTES; i += 200) {
+      for (let j = 0; j < 200; j += 1) rows.push(row({ job_id: `j${i + j}` }));
+    }
+    return new File([rows.join('\r\n')], 'big.csv', { type: 'text/csv' });
+  };
+
+  it('hands a file at the threshold to a worker and uses its answer', async () => {
+    const answer = { ok: true, queues: [], report: { fileName: 'big.csv', format: 'jobs', rowsRead: 1, rowsSkipped: 0, problems: [], problemsHidden: 0 } };
+    const posted: unknown[] = [];
+    class FakeWorker {
+      onmessage: ((event: { data: unknown }) => void) | null = null;
+      onerror: (() => void) | null = null;
+      postMessage(message: unknown) { posted.push(message); queueMicrotask(() => this.onmessage?.({ data: answer })); }
+      terminate() { /* nothing to stop */ }
+    }
+    vi.stubGlobal('Worker', FakeWorker);
+    const file = large();
+    expect(file.size).toBeGreaterThanOrEqual(WORKER_THRESHOLD_BYTES);
+    expect(await importFile(file, { kind: 'jobs' })).toBe(answer);
+    expect(posted).toEqual([{ file, request: { kind: 'jobs' } }]);
+  });
+
+  it('reads the file on the page when the worker cannot start', async () => {
+    class BrokenWorker {
+      onerror: (() => void) | null = null;
+      postMessage() { queueMicrotask(() => this.onerror?.()); }
+      terminate() { /* nothing to stop */ }
+    }
+    vi.stubGlobal('Worker', BrokenWorker);
+    const result = ok(await importFile(large(), { kind: 'jobs' }));
+    expect(result.queues[0].jobs).toBeGreaterThan(1000);
+  });
+
+  it('keeps a small file off the worker', async () => {
+    const constructed = vi.fn();
+    vi.stubGlobal('Worker', class { constructor() { constructed(); } });
+    ok(await importFile(new File([[HEADER, row()].join('\n')], 'small.csv'), { kind: 'jobs' }));
+    expect(constructed).not.toHaveBeenCalled();
   });
 });
 

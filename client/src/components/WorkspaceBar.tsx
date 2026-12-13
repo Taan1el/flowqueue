@@ -71,7 +71,12 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ initialKind, onClose, onImp
     }
     let live = true;
     setPrepared({ state: 'reading' });
+    // Typing a rate reads the file again, so wait for a pause in typing before starting a large read.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = kind === 'durations' ? new Promise<void>((resolve) => { timer = setTimeout(resolve, 250); }) : Promise.resolve();
     (async () => {
+      await wait;
+      if (!live) return;
       if (kind === 'workspace') {
         if (file.size > HISTORY_LIMITS.fileBytes) {
           setPrepared({ state: 'workspace-failed', fileName: file.name, issues: [{ path: file.name, message: `expected a file of at most ${HISTORY_LIMITS.fileBytes / (1024 * 1024)} MB, got ${(file.size / (1024 * 1024)).toFixed(1)} MB` }] });
@@ -93,7 +98,10 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ initialKind, onClose, onImp
     })().catch((reason: unknown) => {
       if (live) setPrepared({ state: 'failed', message: reason instanceof Error ? reason.message : `${file.name} could not be read.`, problems: [] });
     });
-    return () => { live = false; };
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+    };
   }, [file, kind, queueName, perMinute, peak]);
 
   const choose = (next: File | undefined) => {
@@ -247,7 +255,7 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ initialKind, onClose, onImp
             <strong>{`${formatCount(prepared.result.report.rowsSkipped, 'row')} skipped.`}</strong>
             {' They are not part of the numbers.'}
           </p>
-          <ul className="problem-list">
+          <ul className="problem-list" tabIndex={0} aria-label="Skipped rows">
             {prepared.result.report.problems.map((problem) => (
               <li key={`${problem.line}-${problem.message}`}>{`Line ${problem.line}: ${problem.message}`}</li>
             ))}
@@ -259,7 +267,7 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ initialKind, onClose, onImp
         <div role="alert" className="problem-box is-bad">
           <p><strong>Nothing was imported.</strong>{` ${prepared.message}`}</p>
           {prepared.problems.length > 0 && (
-            <ul className="problem-list">
+            <ul className="problem-list" tabIndex={0} aria-label="Problems found">
               {prepared.problems.map((problem) => <li key={`${problem.line}-${problem.message}`}>{`Line ${problem.line}: ${problem.message}`}</li>)}
             </ul>
           )}
@@ -268,7 +276,7 @@ const ImportDialog: React.FC<ImportDialogProps> = ({ initialKind, onClose, onImp
       {prepared.state === 'workspace-failed' && (
         <div role="alert" className="problem-box is-bad">
           <p><strong>{`${prepared.fileName} is not a usable workspace file.`}</strong> Nothing was changed.</p>
-          <ul className="problem-list">
+          <ul className="problem-list" tabIndex={0} aria-label="Problems found">
             {prepared.issues.map((issue) => <li key={formatIssue(issue)}>{formatIssue(issue)}</li>)}
           </ul>
         </div>

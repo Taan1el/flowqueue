@@ -88,6 +88,8 @@ describe('importing a job history', () => {
     expect(await within(dialog).findByText(/20 rows read for 1 queue \(orders \(20 jobs\)\), 1 row skipped\./)).toBeInTheDocument();
     expect(within(dialog).getByText('Importing creates your workspace from it.')).toBeInTheDocument();
     expect(within(dialog).getByText(/Line 6: enqueued_at "not a time" is neither an ISO 8601 time nor epoch milliseconds/)).toBeInTheDocument();
+    // The list scrolls inside the dialog, so the keyboard has to be able to reach it.
+    expect(within(dialog).getByRole('list', { name: 'Skipped rows' })).toHaveAttribute('tabindex', '0');
     expect(await axe(dialog)).toHaveNoViolations();
     stop();
   });

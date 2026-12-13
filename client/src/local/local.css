@@ -244,3 +244,9 @@ p.is-bad {
     flex-basis: 100%;
   }
 }
+
+/* A header such as job_id,queue,enqueued_at,... has no spaces, so it wraps anywhere on a phone. */
+.section-note code,
+.modal-body code {
+  overflow-wrap: anywhere;
+}

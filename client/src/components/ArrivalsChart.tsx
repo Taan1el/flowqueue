@@ -105,7 +105,14 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
     const box = e.currentTarget.getBoundingClientRect();
     if (box.width <= 0) return;
     const index = Math.floor(((e.clientX - box.left) / box.width) * bars.length);
-    setHovered(Math.min(bars.length - 1, Math.max(0, index)));
+    const next = Math.min(bars.length - 1, Math.max(0, index));
+    if (e.pointerType === 'touch') {
+      setSelected(next);
+      setHovered(null);
+      setAnnouncement(barText(bars[next], spanMinutes, end));
+    } else {
+      setHovered(next);
+    }
   };
 
   const keyAt = (e: React.KeyboardEvent<SVGSVGElement>) => {
@@ -140,6 +147,7 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
           aria-label={`${title} from ${clockFrom(bars[0].start, end)} to ${clock(end)}: ${busiestText}, average ${average} per minute. The table below lists every bar.`}
           aria-describedby={`${chartId}-help ${chartId}-current`}
           onPointerMove={pointAt}
+          onPointerDown={(e) => { if (e.pointerType === 'touch') pointAt(e); }}
           onPointerLeave={() => setHovered(null)}
           onKeyDown={keyAt}
         >

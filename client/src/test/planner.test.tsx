@@ -553,6 +553,21 @@ describe('arrivals chart', () => {
     expect(within(quarterChart.closest('figure')!).getByRole('status')).toBeEmptyDOMElement();
   });
 
+  it('keeps the last touched bar readable after a touch ends', async () => {
+    vi.mocked(api.getQueueProfile).mockResolvedValue(busy);
+    const panel = await openPlanner();
+    const chart = await within(panel).findByRole('img', { name: /^Jobs created per minute from/ });
+    vi.spyOn(chart, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 600 } as DOMRect);
+    for (const [type, clientX] of [['pointerDown', 5], ['pointerMove', 595]] as const) {
+      const event = new Event(type === 'pointerDown' ? 'pointerdown' : 'pointermove', { bubbles: true });
+      Object.defineProperties(event, { pointerType: { value: 'touch' }, clientX: { value: clientX } });
+      fireEvent(chart, event);
+    }
+    fireEvent.pointerLeave(chart);
+    expect(within(panel).getAllByText(`${clock(Date.parse('2026-11-29T10:59:00.000Z'))} to ${clock(Date.parse('2026-11-29T11:00:00.000Z'))}: 1 job`)).toHaveLength(2);
+    expect(within(chart.closest('figure')!).getByRole('status')).toHaveTextContent('1 job');
+  });
+
   it('labels a day by span and leaves the chart out when nothing was created', async () => {
     const series = new Array(1440).fill(0);
     series[700] = 6;

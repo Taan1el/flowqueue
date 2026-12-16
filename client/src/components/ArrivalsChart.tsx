@@ -145,7 +145,7 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
           role="img"
           tabIndex={0}
           aria-label={`${title} from ${clockFrom(bars[0].start, end)} to ${clock(end)}: ${busiestText}, average ${average} per minute. The table below lists every bar.`}
-          aria-describedby={`${chartId}-help ${chartId}-current`}
+          aria-describedby={`${chartId}-help ${chartId}-touch ${chartId}-current`}
           onPointerMove={pointAt}
           onPointerDown={(e) => { if (e.pointerType === 'touch') pointAt(e); }}
           onPointerLeave={() => setHovered(null)}
@@ -181,6 +181,7 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
         <span>{clockFrom(bars[0].start, end)}</span>
         <span>{clock(end)}</span>
       </div>
+      <p id={`${chartId}-touch`} className="arrivals-touch-help">Tap or drag across the chart to inspect a time span.</p>
       <p id={`${chartId}-help`} className="sr-only">Use left and right arrow keys to inspect bars. Home and End jump to the first and last bar.</p>
       <p className="arrivals-readout">
         <span id={`${chartId}-current`}>{validHovered === null && validSelected === null ? `Busiest: ${barText(bars[shown], spanMinutes, end)}` : barText(bars[shown], spanMinutes, end)}</span>

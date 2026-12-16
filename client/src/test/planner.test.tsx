@@ -504,6 +504,7 @@ describe('arrivals chart', () => {
     expect(within(table).queryByRole('columnheader', { name: 'Busiest minute' })).not.toBeInTheDocument();
     expect(chart).toHaveAttribute('tabindex', '0');
     expect(chart).toHaveAttribute('aria-describedby');
+    expect(within(chart.closest('figure')!).getByText('Tap or drag across the chart to inspect a time span.')).toBeInTheDocument();
     for (const id of chart.getAttribute('aria-describedby')!.split(' ')) {
       expect(document.getElementById(id)).toBeInTheDocument();
     }

@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import type { QueueProfile } from '../../../shared/types.js';
 import { formatCount } from '../utils/pluralize.js';
 
@@ -77,12 +77,14 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
   const [selected, setSelected] = useState<number | null>(null);
   const [hovered, setHovered] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState('');
+  const activeTouch = useRef<number | null>(null);
   const chartId = useId();
   const { spanMinutes, bars } = arrivalBars(profile);
   useEffect(() => {
     setSelected(null);
     setHovered(null);
     setAnnouncement('');
+    activeTouch.current = null;
   }, [profile]);
   if (bars.length === 0) return null;
 
@@ -146,8 +148,10 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
           tabIndex={0}
           aria-label={`${title} from ${clockFrom(bars[0].start, end)} to ${clock(end)}: ${busiestText}, average ${average} per minute. The table below lists every bar.`}
           aria-describedby={`${chartId}-help ${chartId}-touch ${chartId}-current`}
-          onPointerMove={pointAt}
-          onPointerDown={(e) => { if (e.pointerType === 'touch') pointAt(e); }}
+          onPointerMove={(e) => { if (e.pointerType !== 'touch' || activeTouch.current === e.pointerId) pointAt(e); }}
+          onPointerDown={(e) => { if (e.pointerType === 'touch' && activeTouch.current === null) { activeTouch.current = e.pointerId; pointAt(e); } }}
+          onPointerUp={(e) => { if (e.pointerType === 'touch' && activeTouch.current === e.pointerId) activeTouch.current = null; }}
+          onPointerCancel={(e) => { if (e.pointerType === 'touch' && activeTouch.current === e.pointerId) activeTouch.current = null; }}
           onPointerLeave={() => setHovered(null)}
           onKeyDown={keyAt}
         >

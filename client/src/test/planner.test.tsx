@@ -561,11 +561,18 @@ describe('arrivals chart', () => {
     vi.spyOn(chart, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 600 } as DOMRect);
     for (const [type, clientX] of [['pointerDown', 5], ['pointerMove', 595]] as const) {
       const event = new Event(type === 'pointerDown' ? 'pointerdown' : 'pointermove', { bubbles: true });
-      Object.defineProperties(event, { pointerType: { value: 'touch' }, clientX: { value: clientX } });
+      Object.defineProperties(event, { pointerType: { value: 'touch' }, pointerId: { value: 7 }, clientX: { value: clientX } });
       fireEvent(chart, event);
     }
     fireEvent.pointerLeave(chart);
     expect(within(panel).getAllByText(`${clock(Date.parse('2026-11-29T10:59:00.000Z'))} to ${clock(Date.parse('2026-11-29T11:00:00.000Z'))}: 1 job`)).toHaveLength(2);
+    expect(within(chart.closest('figure')!).getByRole('status')).toHaveTextContent('1 job');
+    const pointerUp = new Event('pointerup', { bubbles: true });
+    Object.defineProperties(pointerUp, { pointerType: { value: 'touch' }, pointerId: { value: 7 } });
+    fireEvent(chart, pointerUp);
+    const laterMove = new Event('pointermove', { bubbles: true });
+    Object.defineProperties(laterMove, { pointerType: { value: 'touch' }, pointerId: { value: 7 }, clientX: { value: 5 } });
+    fireEvent(chart, laterMove);
     expect(within(chart.closest('figure')!).getByRole('status')).toHaveTextContent('1 job');
   });
 

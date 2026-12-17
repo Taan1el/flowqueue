@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- The arrivals chart has a visible line under its time axis that says a tap or a drag across the chart inspects a time span. Screen readers hear it with the chart description.
+
+### Fixed
+- A drag across the arrivals chart on a touch screen keeps inspecting bars when the finger moves past the edge of the chart, and only the finger that started the drag moves the selection. Lifting or cancelling that touch ends the drag.
+
 ## [1.2.0] - 2026-12-13
 
 ### Added

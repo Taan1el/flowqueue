@@ -45,6 +45,10 @@ export default defineConfig(({ mode }) => {
       globals: true,
       environment: 'jsdom',
       setupFiles: ['./src/test/setup.ts'],
+      // The workspace and planner suites render the whole app and import files
+      // through it. Alone they finish in 2 to 3 seconds, but with every file
+      // running in parallel on a busy machine they can pass the 5 second default.
+      testTimeout: 15000,
     },
   };
 });

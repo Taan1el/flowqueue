@@ -149,9 +149,9 @@ export const ArrivalsChart: React.FC<{ profile: QueueProfile }> = ({ profile }) 
           aria-label={`${title} from ${clockFrom(bars[0].start, end)} to ${clock(end)}: ${busiestText}, average ${average} per minute. The table below lists every bar.`}
           aria-describedby={`${chartId}-help ${chartId}-touch ${chartId}-current`}
           onPointerMove={(e) => { if (e.pointerType !== 'touch' || activeTouch.current === e.pointerId) pointAt(e); }}
-          onPointerDown={(e) => { if (e.pointerType === 'touch' && activeTouch.current === null) { activeTouch.current = e.pointerId; pointAt(e); } }}
-          onPointerUp={(e) => { if (e.pointerType === 'touch' && activeTouch.current === e.pointerId) activeTouch.current = null; }}
-          onPointerCancel={(e) => { if (e.pointerType === 'touch' && activeTouch.current === e.pointerId) activeTouch.current = null; }}
+          onPointerDown={(e) => { if (e.pointerType === 'touch' && activeTouch.current === null) { activeTouch.current = e.pointerId; e.currentTarget.setPointerCapture?.(e.pointerId); pointAt(e); } }}
+          onPointerUp={(e) => { if (e.pointerType === 'touch' && activeTouch.current === e.pointerId) { activeTouch.current = null; e.currentTarget.releasePointerCapture?.(e.pointerId); } }}
+          onPointerCancel={(e) => { if (e.pointerType === 'touch' && activeTouch.current === e.pointerId) { activeTouch.current = null; e.currentTarget.releasePointerCapture?.(e.pointerId); } }}
           onPointerLeave={() => setHovered(null)}
           onKeyDown={keyAt}
         >

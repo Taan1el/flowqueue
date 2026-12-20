@@ -288,9 +288,14 @@ export interface WorkspaceState {
   notice: string;
   /** Set when a workspace is saved in this browser but cannot be read. Clearing it, or importing a file, replaces it. */
   problem: string;
+  /** Whether the browser promises to keep the saved workspace when space runs low. */
+  persistence: Persistence;
 }
 
-let state: WorkspaceState = { ready: false, mode: 'sample', data: null, unbacked: false, notice: '', problem: '' };
+export type Persistence = 'unknown' | 'persistent' | 'best-effort' | 'unsupported';
+
+let state: WorkspaceState = { ready: false, mode: 'sample', data: null, unbacked: false, notice: '', problem: '', persistence: 'unknown' };
+let persistenceAsked = false;
 let revision = 0;
 let ready: Promise<void> | undefined;
 let stopListening: (() => void) | undefined;
@@ -307,6 +312,26 @@ export function workspaceState(): WorkspaceState { return state; }
 function publish(patch: Partial<WorkspaceState>): void {
   state = { ...state, ...patch };
   listeners.forEach((listener) => listener());
+}
+
+/**
+ * Reads whether storage is persistent and, when `ask` is set, asks the browser to make it so.
+ * The ask happens once, after the first successful save, because browsers decide on the basis
+ * of use and some show a prompt.
+ */
+async function checkPersistence(ask: boolean): Promise<void> {
+  const storage = typeof navigator === 'undefined' ? undefined : navigator.storage;
+  if (!storage || typeof storage.persist !== 'function') {
+    publish({ persistence: 'unsupported' });
+    return;
+  }
+  try {
+    let persistent = typeof storage.persisted === 'function' ? await storage.persisted() : false;
+    if (!persistent && ask) persistent = await storage.persist();
+    publish({ persistence: persistent ? 'persistent' : 'best-effort' });
+  } catch {
+    publish({ persistence: 'best-effort' });
+  }
 }
 
 function restore(saved: StoredWorkspace): { data: WorkspaceData; backedUp: boolean } {
@@ -340,6 +365,7 @@ async function readAll(): Promise<void> {
     const restored = restore(saved.data);
     revision = saved.revision;
     publish({ ready: true, mode, data: restored.data, unbacked: !restored.backedUp, problem: '' });
+    if (!persistenceAsked) void checkPersistence(false);
   } catch (error) {
     if (!(error instanceof SavedWorkspaceError)) throw error;
     revision = saved.revision;
@@ -392,6 +418,10 @@ async function persist(data: WorkspaceData, backedUp: boolean, options: { mode?:
     return conflictFallback(error);
   }
   publish({ ...(options.mode ? { mode: options.mode } : {}), data, unbacked: !backedUp, notice: '', problem: '' });
+  if (!persistenceAsked) {
+    persistenceAsked = true;
+    void checkPersistence(true);
+  }
 }
 
 const emptyData = (): WorkspaceData => ({ queues: [], imports: [], settings: {} });

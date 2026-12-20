@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { IDBFactory } from 'fake-indexeddb';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ImportRecord, WorkspaceData } from '../local/historyWorkspace.js';
 import { fixtureHistory } from './historyFixture.js';
@@ -174,5 +174,78 @@ describe('workspace file', () => {
     const state = workspace.workspaceState();
     expect(state.data?.queues.map((q) => q.name)).toEqual(['mail', 'orders']);
     expect(state.unbacked).toBe(false);
+  });
+});
+
+describe('keeping the workspace', () => {
+  const storageStub = (persisted: boolean, grant: boolean) => {
+    const persist = vi.fn(async () => grant);
+    vi.stubGlobal('navigator', { storage: { persist, persisted: vi.fn(async () => persisted) } });
+    return persist;
+  };
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it('asks the browser for persistent storage once, after the first successful save', async () => {
+    const persist = storageStub(false, true);
+    const workspace = await load();
+    await workspace.initializeWorkspace();
+    expect(persist).not.toHaveBeenCalled();
+    expect(workspace.workspaceState().persistence).toBe('unknown');
+    await workspace.addImport([fixtureHistory()], record());
+    await settled();
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(workspace.workspaceState().persistence).toBe('persistent');
+    await workspace.saveSettings('orders', { values: { backoff: '5' } });
+    await settled();
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a refusal plainly as not persistent', async () => {
+    storageStub(false, false);
+    const workspace = await load();
+    await workspace.addImport([fixtureHistory()], record());
+    await settled();
+    expect(workspace.workspaceState().persistence).toBe('best-effort');
+  });
+
+  it('reads the current state when a saved workspace is loaded, without asking again', async () => {
+    let persist = storageStub(false, true);
+    let workspace = await load();
+    await workspace.addImport([fixtureHistory()], record());
+    await settled();
+    vi.resetModules();
+    persist = storageStub(true, true);
+    workspace = await load();
+    await workspace.initializeWorkspace();
+    await settled();
+    expect(persist).not.toHaveBeenCalled();
+    expect(workspace.workspaceState().persistence).toBe('persistent');
+  });
+
+  it('says so when the browser has no persistence call', async () => {
+    vi.stubGlobal('navigator', {});
+    const workspace = await load();
+    await workspace.addImport([fixtureHistory()], record());
+    await settled();
+    expect(workspace.workspaceState().persistence).toBe('unsupported');
+  });
+
+  it('keeps what is on screen and says what to do when the browser is full', async () => {
+    const persist = storageStub(false, true);
+    const workspace = await load();
+    await workspace.addImport([fixtureHistory('orders')], record());
+    await settled();
+    persist.mockClear();
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    });
+    const failure = await workspace.addImport([fixtureHistory('mail')], record('b.csv', ['mail'])).catch((error: unknown) => error);
+    expect((failure as Error).message).toMatch(/no room left.*Export a backup file/);
+    // The workspace shown is still the last one that was saved, and nothing asked for persistence again.
+    expect(workspace.workspaceState().data?.queues.map((q) => q.name)).toEqual(['orders']);
+    expect(persist).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+    await workspace.addImport([fixtureHistory('mail')], record('b.csv', ['mail']));
+    expect(workspace.workspaceState().data?.queues.map((q) => q.name)).toEqual(['mail', 'orders']);
   });
 });

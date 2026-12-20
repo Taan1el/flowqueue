@@ -19,6 +19,7 @@ import {
   serializeWorkspace,
   subscribeWorkspace,
   workspaceState,
+  type Persistence,
   type WorkspaceData,
   type WorkspaceIssue,
   type WorkspaceMode,
@@ -291,6 +292,13 @@ interface WorkspaceBarProps {
   onImporting: (kind: ImportKind | null) => void;
 }
 
+const PERSISTENCE_TEXT: Record<Persistence, string> = {
+  unknown: '',
+  persistent: 'Storage is persistent: the browser will not clear this workspace when space runs low.',
+  'best-effort': 'Storage is not persistent: the browser may clear this workspace when space runs low. Export a backup file now and then.',
+  unsupported: 'This browser cannot promise to keep the workspace when space runs low. Export a backup file to keep it.',
+};
+
 /** Switch between sample data and your own workspace, import files, export a backup and clear the workspace. */
 export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({ importing, onImporting }) => {
   const state = useSyncExternalStore(subscribeWorkspace, workspaceState, workspaceState);
@@ -298,6 +306,8 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({ importing, onImporti
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [flash, setFlash] = useState('');
+  // Clearing the workspace removes the button that opened its dialog; focus goes here instead of the page body.
+  const importButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     void initializeWorkspace().catch((reason: unknown) => {
@@ -340,7 +350,7 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({ importing, onImporti
             <option value="workspace">Your workspace</option>
           </select>
         </div>
-        <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => { setError(''); setFlash(''); onImporting('jobs'); }}>
+        <button ref={importButtonRef} type="button" className="btn btn-secondary" disabled={busy} onClick={() => { setError(''); setFlash(''); onImporting('jobs'); }}>
           <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
           Import job history
         </button>
@@ -370,6 +380,7 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({ importing, onImporti
             <button type="button" className="link-btn" disabled={busy} onClick={() => void exportWorkspace()}>Export a backup file</button>
           </p>
         )}
+        {state.data && PERSISTENCE_TEXT[state.persistence] && <p className="workspace-note">{PERSISTENCE_TEXT[state.persistence]}</p>}
         {state.notice && (
           <p className="workspace-note">
             {state.notice}{' '}
@@ -393,6 +404,7 @@ export const WorkspaceBar: React.FC<WorkspaceBarProps> = ({ importing, onImporti
           title="Clear workspace"
           confirmLabel="Clear workspace"
           busy={busy}
+          fallbackFocusRef={importButtonRef}
           onClose={() => setClearing(false)}
           onConfirm={() => {
             void run(async () => {

@@ -6,11 +6,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-20
+
+### Added
+- `GET /livez` (the process is up) and `GET /readyz` (the database answers; 503 while the server shuts down). `/api/health` stays. The container health check now calls `/livez`.
+- `GET /api/queues/:id` returns one queue with a strong `ETag`. `PATCH /api/queues/:id` returns the new tag and honors `If-Match`, answering 412 when the queue changed since it was read. A request without `If-Match` is applied as before.
+- `POST /api/jobs` accepts an `Idempotency-Key` header. A repeat of the key returns the first job (200); a repeat with a different request is refused with 422.
+- Server settings `LOG_LEVEL`, `TRUST_PROXY`, `CORS_ORIGINS`, `RATE_LIMIT_ENQUEUE_PER_MINUTE`, `RATE_LIMIT_REPLAY_PER_MINUTE`, `RATE_LIMIT_WEBHOOK_PER_MINUTE`, `RATE_LIMIT_QUERY_PER_MINUTE`, `WEBHOOK_ALLOWED_HOSTS` and `SHUTDOWN_TIMEOUT_MS`, checked when the server starts.
+- The enqueue form shows a "There is a problem" summary after a failed send. Focus moves to it, each line links to its field, the same words show beside the field, the page title starts with "Error: ", and nothing that was typed is lost.
+- The workspace asks the browser for persistent storage after its first save and says plainly whether the browser agreed. A full browser store now says to export a backup file and free space, and that the data on screen is not lost until the page closes.
+
 ### Changed
+- API errors are `application/problem+json` with `type`, `title`, `status`, `detail` and `instance` (the request id). The earlier `success` and `error` fields are still there. A server error returns a generic body; the stack stays in the log.
+- Request bodies over 256 KB get 413 and bodies that are not JSON get 415. Enqueue, queue updates, subscriptions and the webhook test refuse fields they do not take, job lists refuse unknown query parameters, ids and search text have length limits, and a payload is limited to 10 levels and 5,000 values.
+- The signing secret comes back as `********` and no longer shows its first four characters.
+- The server writes JSON log lines with pino, one per request with a request id (a valid `X-Request-Id` is kept and echoed), and logs startup and shutdown. Credentials are redacted and query strings are not logged. `console` output is gone from the server.
+- SQLite connections set `synchronous=NORMAL` along with WAL, a 5 second busy timeout and foreign keys. The schema is versioned with `PRAGMA user_version` (now 2), each step runs once in its own transaction, and a database from a newer build is refused.
+- On SIGTERM or SIGINT the server reports not ready, stops taking requests, lets the running poll and webhook deliveries finish, closes the database and exits, and exits anyway after 10 seconds.
+- Webhook deliveries read at most 16 KB of the reply and do not follow redirects. A blocked or failed delivery is recorded as status 504 with the reason.
+- The dashboard build keeps fonts as files, so the server's Content-Security-Policy needs no data URLs.
 - The arrivals chart has a visible line under its time axis that says a tap or a drag across the chart inspects a time span. Screen readers hear it with the chart description.
 
 ### Fixed
+- After replaying a dead letter, closing the job inspector on a job that has left its list, or clearing the workspace, keyboard focus goes to the next item or a nearby control and no longer drops to the page body.
+- A focused row in the jobs table is no longer hidden under the sticky header row.
 - A drag across the arrivals chart on a touch screen keeps inspecting bars when the finger moves past the edge of the chart, and only the finger that started the drag moves the selection. Lifting or cancelling that touch ends the drag.
+- The dashboard reads error answers sent as `application/problem+json`, and says what happened when a proxy answers with something that is not JSON, including how long to wait after a 429.
+
+### Security
+- Webhook URLs may not point at private, loopback, link-local, multicast or reserved addresses, may not carry a user name or password, and are checked when a subscription is created and before every delivery. The name is resolved when the connection opens and every address it returns is checked, so a name that changes its answer is refused. `WEBHOOK_ALLOWED_HOSTS` allows chosen hosts, addresses or ranges. The seeded sample subscription points at `localhost`, so `docker-compose.yml` lists it.
+- Responses carry HSTS, `X-Content-Type-Options`, a strict `Referrer-Policy`, a `Permissions-Policy` that turns off camera, microphone and geolocation, `Cross-Origin-Opener-Policy: same-origin` and no `X-Powered-By`; API responses are `no-store`; the dashboard page has a Content-Security-Policy with no inline script and no plugins.
+- Job enqueue, dead-letter replay, job search, the queue profile, webhook test sends and subscription creation are rate limited per client address, answering 429 with `Retry-After`.
+- CORS is off unless `CORS_ORIGINS` lists exact origins; it used to answer every origin. `TRUST_PROXY` takes a hop count and the server never trusts every forwarded address.
+- The image ignores `node_modules`, build output and env files at every level of the tree.
 
 ## [1.2.0] - 2026-12-13
 

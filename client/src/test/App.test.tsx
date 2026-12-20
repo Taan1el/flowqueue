@@ -290,7 +290,7 @@ describe('FlowQueue dashboard', () => {
       openTab('Enqueue');
       fireEvent.change(screen.getByLabelText('Payload (JSON)'), { target: { value: '{nope' } });
       fireEvent.submit(document.getElementById('enqueue-form')!);
-      expect(await screen.findByText('Payload must be valid JSON.')).toBeInTheDocument();
+      expect((await screen.findAllByText(/The payload is not valid JSON/)).length).toBeGreaterThan(0);
       expect(api.enqueueJob).not.toHaveBeenCalled();
     });
 

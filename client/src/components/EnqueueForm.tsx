@@ -1,7 +1,8 @@
-import React, { forwardRef, useState } from 'react';
+import React, { forwardRef, useEffect, useRef, useState } from 'react';
 import { api } from '../services/index.js';
 import type { QueueWithStats } from '../services/index.js';
 import type { JobPriority } from '../../../shared/types.js';
+import { ErrorSummary, FieldError, problemFor, useErrorTitle, type FormProblem } from './ErrorSummary.js';
 
 interface EnqueueFormProps {
   queues: QueueWithStats[];
@@ -39,6 +40,28 @@ export const PRESETS = [
   },
 ];
 
+const MAX_NAME_LENGTH = 200;
+
+/** What stops the form from being sent, in the order of the fields. Empty when it can go. */
+export function validateEnqueue(input: { jobName: string; idempotencyKey: string; payload: string }): FormProblem[] {
+  const problems: FormProblem[] = [];
+  const name = input.jobName.trim();
+  if (name === '') problems.push({ field: 'job-name', message: 'Enter a job name, for example send_welcome_email.' });
+  else if (name.length > MAX_NAME_LENGTH) problems.push({ field: 'job-name', message: `Shorten the job name to ${MAX_NAME_LENGTH} characters or fewer.` });
+  if (input.idempotencyKey.trim().length > MAX_NAME_LENGTH) {
+    problems.push({ field: 'idempotency-key', message: `Shorten the idempotency key to ${MAX_NAME_LENGTH} characters or fewer.` });
+  }
+  try {
+    const parsed: unknown = JSON.parse(input.payload);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      problems.push({ field: 'job-payload', message: 'Write the payload as a JSON object, such as {"userId": "usr_123"}, not a list or a single value.' });
+    }
+  } catch {
+    problems.push({ field: 'job-payload', message: 'The payload is not valid JSON. Check for a missing quote, comma or bracket, then send it again.' });
+  }
+  return problems;
+}
+
 export const EnqueueForm = forwardRef<HTMLSelectElement, EnqueueFormProps>(({ queues, onJobEnqueued }, queueRef) => {
   const [queueName, setQueueName] = useState('');
   const [jobName, setJobName] = useState('send_welcome_email');
@@ -48,6 +71,14 @@ export const EnqueueForm = forwardRef<HTMLSelectElement, EnqueueFormProps>(({ qu
   const [payloadStr, setPayloadStr] = useState(JSON.stringify({ userId: 'usr_123', email: 'dev@example.com' }, null, 2));
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [problems, setProblems] = useState<FormProblem[]>([]);
+  const summaryRef = useRef<HTMLDivElement>(null);
+  useErrorTitle(problems.length > 0);
+
+  // A failed submit moves focus to the summary, so a keyboard or screen reader user hears what went wrong first.
+  useEffect(() => {
+    if (problems.length > 0) summaryRef.current?.focus();
+  }, [problems]);
 
   // Until the user picks a queue, the first one in the list is the target.
   const targetQueue = queueName || queues[0]?.name || '';
@@ -67,13 +98,10 @@ export const EnqueueForm = forwardRef<HTMLSelectElement, EnqueueFormProps>(({ qu
     e.preventDefault();
     setFeedback(null);
 
-    let parsedPayload: Record<string, unknown>;
-    try {
-      parsedPayload = JSON.parse(payloadStr);
-    } catch {
-      setFeedback({ ok: false, text: 'Payload must be valid JSON.' });
-      return;
-    }
+    const found = validateEnqueue({ jobName, idempotencyKey, payload: payloadStr });
+    setProblems(found);
+    if (found.length > 0) return;
+    const parsedPayload = JSON.parse(payloadStr) as Record<string, unknown>;
 
     setLoading(true);
     try {
@@ -100,7 +128,8 @@ export const EnqueueForm = forwardRef<HTMLSelectElement, EnqueueFormProps>(({ qu
   };
 
   return (
-    <form className="stack-form" onSubmit={handleSubmit} id="enqueue-form" aria-labelledby="enqueue-heading">
+    <form className="stack-form" onSubmit={handleSubmit} id="enqueue-form" aria-labelledby="enqueue-heading" noValidate>
+      {problems.length > 0 && <ErrorSummary ref={summaryRef} problems={problems} />}
       <h3 className="panel-heading" id="enqueue-heading">
         Enqueue a job
       </h3>
@@ -153,8 +182,11 @@ export const EnqueueForm = forwardRef<HTMLSelectElement, EnqueueFormProps>(({ qu
           value={jobName}
           onChange={(e) => setJobName(e.target.value)}
           required
+          aria-invalid={problemFor(problems, 'job-name') ? true : undefined}
+          aria-describedby={problemFor(problems, 'job-name') ? 'job-name-error' : undefined}
           placeholder="send_welcome_email"
         />
+        <FieldError id="job-name-error" message={problemFor(problems, 'job-name')} />
       </div>
 
       <div className="field">
@@ -186,19 +218,31 @@ export const EnqueueForm = forwardRef<HTMLSelectElement, EnqueueFormProps>(({ qu
             className="mono"
             value={idempotencyKey}
             onChange={(e) => setIdempotencyKey(e.target.value)}
+            aria-invalid={problemFor(problems, 'idempotency-key') ? true : undefined}
+            aria-describedby={problemFor(problems, 'idempotency-key') ? 'idempotency-key-error' : undefined}
             placeholder="idem_user_992"
           />
           <button type="button" className="btn btn-secondary btn-compact" onClick={generateKey}>
             Generate
           </button>
         </div>
+        <FieldError id="idempotency-key-error" message={problemFor(problems, 'idempotency-key')} />
       </div>
 
       <div className="field">
         <label className="field-label" htmlFor="job-payload">
           Payload (JSON)
         </label>
-        <textarea id="job-payload" rows={5} value={payloadStr} onChange={(e) => setPayloadStr(e.target.value)} required />
+        <textarea
+          id="job-payload"
+          rows={5}
+          value={payloadStr}
+          onChange={(e) => setPayloadStr(e.target.value)}
+          required
+          aria-invalid={problemFor(problems, 'job-payload') ? true : undefined}
+          aria-describedby={problemFor(problems, 'job-payload') ? 'job-payload-error' : undefined}
+        />
+        <FieldError id="job-payload-error" message={problemFor(problems, 'job-payload')} />
       </div>
 
       {feedback && (

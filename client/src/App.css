@@ -445,6 +445,8 @@ textarea {
 .jobs-scroll {
   max-height: min(40rem, 72vh);
   overflow-y: auto;
+  /* The header row sticks to the top of this region; keep a focused row clear of it. */
+  scroll-padding-top: 3rem;
 }
 
 .jobs-scroll .data-table {
@@ -741,6 +743,48 @@ textarea {
 
 .form-feedback.is-error {
   border-left-color: var(--bad);
+}
+
+/* Form errors: a summary above the form and the same text under each field */
+.error-summary {
+  border-left: 3px solid var(--bad);
+  padding: 0.25rem 0 0.25rem 0.75rem;
+  margin-bottom: var(--step);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.error-summary h3 {
+  margin: 0 0 0.25rem;
+  font-family: var(--font-heading);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bad);
+}
+
+.error-summary ul {
+  margin: 0;
+  padding-left: 1.1rem;
+}
+
+.error-summary a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+
+.field-error {
+  margin: 0.35rem 0 0;
+  font-size: 13px;
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+
+.field input[aria-invalid="true"],
+.field textarea[aria-invalid="true"] {
+  border-color: var(--bad);
 }
 
 /* Toolbar and segmented filter */

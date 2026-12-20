@@ -26,8 +26,9 @@ export default defineConfig(({ mode }) => {
           ]
         : []),
     ],
-    // Fonts stay files, never data: URIs, so the policy can forbid data: fonts.
-    build: { assetsInlineLimit: isPagesBuild ? 0 : undefined },
+    // Fonts stay files, never data: URIs, so the policy of the Pages build and of the
+    // server (font-src 'self') can forbid data: fonts.
+    build: { assetsInlineLimit: 0 },
     base: isPagesBuild ? '/flowqueue/' : '/',
     define: {
       'import.meta.env.VITE_DEMO_MODE': JSON.stringify(isPagesBuild ? 'true' : 'false'),

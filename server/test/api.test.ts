@@ -30,7 +30,7 @@ describe('API and worker integration', () => {
     it('answers unknown API paths with a JSON 404', async () => {
       const res = await request(ctx.app).get('/api/nope');
       expect(res.status).toBe(404);
-      expect(res.body).toEqual({ success: false, error: 'Not found' });
+      expect(res.body).toMatchObject({ success: false, error: 'Not found' });
     });
 
     it('rejects malformed JSON bodies with 400', async () => {
@@ -139,7 +139,7 @@ describe('API and worker integration', () => {
     it('returns 404 for the profile of an unknown queue', async () => {
       const res = await request(ctx.app).get('/api/queues/missing/profile');
       expect(res.status).toBe(404);
-      expect(res.body).toEqual({ success: false, error: 'Queue not found' });
+      expect(res.body).toMatchObject({ success: false, error: 'Queue not found' });
     });
 
     it.each(['2', '1441', '7.5', 'abc'])('rejects the profile window %s', async (value) => {

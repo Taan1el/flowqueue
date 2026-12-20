@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { AppContext } from '../src/app.js';
 import { WebhookService } from '../src/services/webhook.service.js';
 import { createTestApp, SentWebhook } from './helpers.js';
+import { parseHostRules } from '../src/lib/ssrf.js';
 
 describe('Webhooks', () => {
   let ctx: AppContext;
@@ -25,8 +26,7 @@ describe('Webhooks', () => {
       const res = await request(ctx.app).post('/api/webhooks/subscriptions').send(subscription);
       expect(res.status).toBe(201);
       expect(res.body.data).toMatchObject({ name: 'Audit hook', is_active: true, events: subscription.events });
-      expect(res.body.data.secret).not.toContain('secret_sample_key');
-      expect(res.body.data.secret.startsWith('whse')).toBe(true);
+      expect(res.body.data.secret).toBe('********');
 
       const list = await request(ctx.app).get('/api/webhooks/subscriptions');
       expect(list.body.data).toHaveLength(3);
@@ -112,6 +112,7 @@ describe('Webhooks', () => {
 
     it('records a network error as status 504 with the reason', async () => {
       const service = new WebhookService(ctx.webhookRepo, {
+        allowedHosts: parseHostRules('localhost'),
         fetchImpl: (async () => {
           throw new Error('connect ECONNREFUSED');
         }) as unknown as typeof fetch,

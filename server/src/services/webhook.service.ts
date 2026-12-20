@@ -1,23 +1,70 @@
 import crypto from 'node:crypto';
 import { WebhookRepository } from '../repositories/webhook.repository.js';
 import { WebhookDelivery, WebhookSubscription } from '../../../shared/types.js';
+import { createSafeFetch, type Resolver } from '../lib/safeFetch.js';
+import { rootLogger, safeUrlForLog, type Logger } from '../lib/logger.js';
+import { urlProblem, type HostRule } from '../lib/ssrf.js';
 
 export interface WebhookServiceOptions {
+  /** Replaced in tests. The default refuses private destinations, see lib/safeFetch.ts. */
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  /** Most bytes of a receiver's reply that are read before the rest is dropped. */
+  maxResponseBytes?: number;
+  /** Private hosts, addresses or ranges the operator allows on purpose. */
+  allowedHosts?: HostRule[];
+  /** Name resolver used by the default fetch; replaced in tests. */
+  resolve?: Resolver;
+  logger?: Logger;
+}
+
+export const DEFAULT_MAX_RESPONSE_BYTES = 16 * 1024;
+
+/** Reads at most `limit` bytes of a response and stops the transfer when the receiver sends more. */
+export async function readCappedText(response: Response, limit: number): Promise<string> {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (size < limit) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      size += value.byteLength;
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks).subarray(0, limit));
 }
 
 export class WebhookService {
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
+  private readonly maxResponseBytes: number;
+  private readonly allowedHosts: HostRule[];
+  private readonly logger: Logger;
   private pending = new Set<Promise<unknown>>();
 
   constructor(
     private webhookRepo: WebhookRepository,
     options: WebhookServiceOptions = {}
   ) {
-    this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
+    this.allowedHosts = options.allowedHosts ?? [];
+    this.fetchImpl = options.fetchImpl ?? createSafeFetch({ rules: this.allowedHosts, resolve: options.resolve });
     this.timeoutMs = options.timeoutMs ?? 6000;
+    this.maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+    this.logger = (options.logger ?? rootLogger).child({ component: 'webhooks' });
+  }
+
+  /** Why a subscription URL may not be used, or null. Checked when a subscription is created and again before every delivery. */
+  urlProblem(raw: string): string | null {
+    try {
+      return urlProblem(new URL(raw), this.allowedHosts);
+    } catch {
+      return 'must be a valid http or https URL';
+    }
   }
 
   /** Resolves once every delivery started by dispatchJobEvent has been recorded. */
@@ -54,6 +101,8 @@ export class WebhookService {
     let responseBody = '';
 
     try {
+      const blocked = this.urlProblem(subscription.url);
+      if (blocked) throw new Error(`Blocked: url ${blocked}`);
       const response = await this.fetchImpl(subscription.url, {
         method: 'POST',
         headers: {
@@ -64,14 +113,15 @@ export class WebhookService {
           'X-FlowQueue-Delivery': crypto.randomUUID(),
         },
         body: payloadString,
+        redirect: 'manual',
         signal: AbortSignal.timeout(this.timeoutMs),
       });
 
       statusCode = response.status;
-      responseBody = (await response.text()).slice(0, 500);
+      responseBody = (await readCappedText(response, this.maxResponseBytes)).slice(0, 500);
     } catch (err: any) {
       statusCode = 504;
-      responseBody = `Delivery error: ${err.message || String(err)}`;
+      responseBody = `Delivery error: ${err.message || String(err)}`.slice(0, 500);
     }
 
     const durationMs = Date.now() - startTime;
@@ -94,8 +144,9 @@ export class WebhookService {
       // Single attempt, fired in the background. The outcome is logged in
       // webhook_deliveries; a failed delivery is not retried.
       const delivery = this.deliver(sub, event, jobData)
-        .catch((e) => {
-          console.error(`[Webhook Dispatch Error] Failed to deliver to ${sub.url}:`, e);
+        .catch((err) => {
+          // Only the host and path are logged: the URL may carry a token and the secret is never logged.
+          this.logger.error({ err, subscription_id: sub.id, target: safeUrlForLog(sub.url) }, 'webhook delivery could not be recorded');
         })
         .finally(() => this.pending.delete(delivery));
       this.pending.add(delivery);

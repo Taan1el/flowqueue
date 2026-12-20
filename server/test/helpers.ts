@@ -1,4 +1,5 @@
-import { createApp, AppContext } from '../src/app.js';
+import { createApp, AppContext, AppOptions } from '../src/app.js';
+import { parseHostRules } from '../src/lib/ssrf.js';
 
 export interface SentWebhook {
   url: string;
@@ -10,7 +11,7 @@ export interface SentWebhook {
  * App on an in-memory database with no real sleeps and no real network:
  * handlers finish instantly and webhook requests go to a recording fake.
  */
-export function createTestApp(options: { seed?: boolean; status?: number; leaseSeconds?: number } = {}): {
+export function createTestApp(options: { seed?: boolean; status?: number; leaseSeconds?: number; app?: Partial<AppOptions> } = {}): {
   ctx: AppContext;
   sent: SentWebhook[];
 } {
@@ -24,7 +25,10 @@ export function createTestApp(options: { seed?: boolean; status?: number; leaseS
     leaseSeconds: options.leaseSeconds,
     clientDistDir: null,
     worker: { handlerDelayMs: 0, random: () => 0 },
+    // The seeded sink is a localhost address, so the operator allow list names it, as the compose file does.
+    webhookAllowedHosts: parseHostRules('localhost'),
     webhooks: { fetchImpl },
+    ...options.app,
   });
   return { ctx, sent };
 }

@@ -14,12 +14,14 @@ export function createDatabase(dbPath?: string): DatabaseSync {
 
   const db = new DatabaseSync(finalPath);
 
-  // Enable WAL mode for high concurrency read/write
+  // Per-connection settings. The busy timeout comes first so the switch to WAL waits for a
+  // lock instead of failing when another process has the file open.
+  db.exec('PRAGMA busy_timeout = 5000;');
   if (finalPath !== ':memory:') {
     db.exec('PRAGMA journal_mode = WAL;');
   }
+  db.exec('PRAGMA synchronous = NORMAL;');
   db.exec('PRAGMA foreign_keys = ON;');
-  db.exec('PRAGMA busy_timeout = 5000;');
 
   return db;
 }

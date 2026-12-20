@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { IDBFactory } from 'fake-indexeddb';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 beforeEach(() => {
@@ -96,5 +96,58 @@ describe('browser workspace storage', () => {
     await storage.saveWorkspace({ rows: [2] });
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(heard).toHaveBeenCalledTimes(1);
+  });
+
+  describe('when a write fails', () => {
+    it('tells the person to export a backup and free space when the browser is full', async () => {
+      const storage = await import('../local/workspace.js');
+      await storage.saveWorkspace({ rows: [1] });
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      });
+      const failure = await storage.saveWorkspace({ rows: [2] }).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(storage.StorageWriteError);
+      expect((failure as InstanceType<typeof storage.StorageWriteError>).full).toBe(true);
+      expect((failure as Error).message).toContain('no room left');
+      expect((failure as Error).message).toContain('Export a backup file');
+      vi.restoreAllMocks();
+      // The earlier save is intact and a later write works.
+      expect(await storage.loadWorkspace()).toEqual({ data: { rows: [1] }, revision: 1 });
+      expect(await storage.saveWorkspace({ rows: [3] })).toBe(2);
+    });
+
+    it('says the same about the mode switch and about other write failures', async () => {
+      const storage = await import('../local/workspace.js');
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+        throw new DOMException('Could not clone the value.', 'DataCloneError');
+      });
+      await expect(storage.saveMode('workspace')).rejects.toThrow(/could not be saved in this browser.*Export a backup file/);
+      const failure = await storage.saveWorkspace({ rows: [2] }).catch((error: unknown) => error);
+      expect((failure as InstanceType<typeof storage.StorageWriteError>).full).toBe(false);
+      expect((failure as Error).message).toContain('not lost until you close or reload');
+    });
+
+    it('recognizes the names browsers use for a full disk', async () => {
+      const storage = await import('../local/workspace.js');
+      expect(storage.isQuotaError({ name: 'QuotaExceededError' })).toBe(true);
+      expect(storage.isQuotaError({ name: 'NS_ERROR_DOM_QUOTA_REACHED' })).toBe(true);
+      expect(storage.isQuotaError({ code: 22 })).toBe(true);
+      expect(storage.isQuotaError(new Error('other'))).toBe(false);
+      expect(storage.isQuotaError(null)).toBe(false);
+    });
+  });
+
+  it('closes its connection when another tab upgrades the database, so the upgrade is not blocked', async () => {
+    const storage = await import('../local/workspace.js');
+    await storage.saveWorkspace({ rows: [1] });
+    const opened = await new Promise<{ ok: boolean; blocked: boolean }>((resolve) => {
+      const request = indexedDB.open('flowqueue-local', 2);
+      let blocked = false;
+      request.onblocked = () => { blocked = true; };
+      request.onupgradeneeded = () => undefined;
+      request.onsuccess = () => { request.result.close(); resolve({ ok: true, blocked }); };
+      request.onerror = () => resolve({ ok: false, blocked });
+    });
+    expect(opened).toEqual({ ok: true, blocked: false });
   });
 });

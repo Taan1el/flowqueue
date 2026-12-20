@@ -10,6 +10,31 @@ const CHANNEL_NAME = 'flowqueue-workspace';
 /** The saved workspace exists but cannot be used, as opposed to browser storage failing to open. */
 export class SavedWorkspaceError extends Error {}
 
+/** Browser storage refused a write. `full` is true when the browser has no room left. */
+export class StorageWriteError extends Error {
+  constructor(message: string, readonly full: boolean, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'StorageWriteError';
+  }
+}
+
+const KEEP_NOTE = 'What is on screen is not lost until you close or reload this page.';
+const FULL_MESSAGE = `This browser has no room left to save your workspace. Export a backup file, free up space, then try again. ${KEEP_NOTE}`;
+const FAILED_MESSAGE = `The workspace could not be saved in this browser. Export a backup file so nothing is lost, then try again. ${KEEP_NOTE}`;
+
+/** True for the errors browsers raise when storage is full, under their different names. */
+export function isQuotaError(error: unknown): boolean {
+  const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
+  return name === 'QuotaExceededError' || name === 'NS_ERROR_DOM_QUOTA_REACHED' || code === 22 || code === 1014;
+}
+
+/** Wraps whatever a failed write threw in a message that says what to do. */
+export function writeFailure(cause: unknown): StorageWriteError {
+  if (cause instanceof StorageWriteError) return cause;
+  const full = isQuotaError(cause);
+  return new StorageWriteError(full ? FULL_MESSAGE : FAILED_MESSAGE, full, { cause });
+}
+
 /** The workspace was saved by another tab after this tab read it, so this write was refused. */
 export class WorkspaceConflictError extends Error {}
 
@@ -110,13 +135,13 @@ async function writeMode(mode: WorkspaceMode): Promise<void> {
     const transaction = database.transaction(STORE_NAME, 'readwrite');
     let request: IDBRequest | undefined;
     transaction.oncomplete = () => resolve();
-    transaction.onabort = () => reject(storageError(transaction, request, 'Browser storage write failed.'));
-    transaction.onerror = () => reject(storageError(transaction, request, 'Browser storage write failed.'));
+    transaction.onabort = () => reject(writeFailure(storageError(transaction, request, 'Browser storage write failed.')));
+    transaction.onerror = () => reject(writeFailure(storageError(transaction, request, 'Browser storage write failed.')));
     try {
       request = transaction.objectStore(STORE_NAME).put(mode, MODE_KEY);
     } catch (error: unknown) {
-      transaction.abort();
-      reject(error);
+      reject(writeFailure(error));
+      try { transaction.abort(); } catch { /* already finished */ }
     }
   });
 }
@@ -140,9 +165,9 @@ async function writeWorkspaceRecord<T>(data: T | null, options: WriteOptions): P
     transaction.onabort = () => {
       reject(conflict
         ? new WorkspaceConflictError('The workspace was changed in another tab, so this change was not saved. The latest saved version is shown.')
-        : storageError(transaction, request, 'Browser storage write failed.'));
+        : writeFailure(storageError(transaction, request, 'Browser storage write failed.')));
     };
-    transaction.onerror = () => reject(storageError(transaction, request, 'Browser storage write failed.'));
+    transaction.onerror = () => reject(writeFailure(storageError(transaction, request, 'Browser storage write failed.')));
     try {
       request = store.get(WORKSPACE_KEY);
       const read = request;
@@ -156,12 +181,18 @@ async function writeWorkspaceRecord<T>(data: T | null, options: WriteOptions): P
         }
         nextRevision = currentRevision + 1;
         const record: WorkspaceRecord<T> = { version: 1, revision: nextRevision, data };
-        request = store.put(record, WORKSPACE_KEY);
-        if (options.mode) store.put(options.mode, MODE_KEY);
+        try {
+          request = store.put(record, WORKSPACE_KEY);
+          if (options.mode) store.put(options.mode, MODE_KEY);
+        } catch (error: unknown) {
+          // A put that throws (a full disk, data that cannot be stored) ends the transaction without a record.
+          reject(writeFailure(error));
+          try { transaction.abort(); } catch { /* already finished */ }
+        }
       };
     } catch (error: unknown) {
-      transaction.abort();
-      reject(error);
+      reject(writeFailure(error));
+      try { transaction.abort(); } catch { /* already finished */ }
     }
   });
 }

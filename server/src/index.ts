@@ -1,33 +1,55 @@
 import { createApp } from './app.js';
+import { loadConfig } from './lib/config.js';
+import { createLogger } from './lib/logger.js';
+import { createShutdownHandler } from './lib/shutdown.js';
 
-const PORT = Number(process.env.PORT) || 4000;
-const DB_PATH = process.env.DB_PATH || './data/flowqueue.db';
-const POLL_INTERVAL_MS = Number(process.env.WORKER_POLL_MS) || 1000;
-const LEASE_SECONDS = Number(process.env.LEASE_SECONDS) || 60;
-const BATCH_SIZE = Number(process.env.WORKER_BATCH_SIZE) || 5;
-
-const { app, workerService, webhookService } = createApp(DB_PATH, true, {
-  leaseSeconds: LEASE_SECONDS,
-  worker: { batchSize: BATCH_SIZE },
-});
-
-workerService.start(POLL_INTERVAL_MS);
-console.log(`[FlowQueue Worker] Background task worker started (${workerService.workerId})`);
-
-const server = app.listen(PORT, () => {
-  console.log(`[FlowQueue API] Server listening on http://localhost:${PORT}`);
-});
-
-function gracefulShutdown(signal: string) {
-  console.log(`\nReceived ${signal}, shutting down gracefully...`);
-  workerService.stop();
-  server.close(() => {
-    webhookService.idle().finally(() => {
-      console.log('HTTP server closed.');
-      process.exit(0);
-    });
-  });
+// Settings are read and checked once. A bad value stops the start with a plain message.
+let config: ReturnType<typeof loadConfig>;
+try {
+  config = loadConfig();
+} catch (err) {
+  process.stderr.write(`${JSON.stringify({ level: 'fatal', msg: (err as Error).message })}\n`);
+  process.exit(1);
 }
 
-process.on('SIGINT', () => gracefulShutdown('SIGINT'));
-process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+const logger = createLogger({ level: config.logLevel });
+
+const { app, db, workerService, webhookService, lifecycle } = createApp(config.dbPath, true, {
+  leaseSeconds: config.leaseSeconds,
+  worker: { batchSize: config.batchSize },
+  logger,
+  trustProxy: config.trustProxy,
+  corsOrigins: config.corsOrigins,
+  rateLimits: config.rateLimits,
+  webhookAllowedHosts: config.webhookAllowedHosts,
+});
+
+workerService.start(config.pollIntervalMs);
+logger.info({ workerId: workerService.workerId }, 'worker started');
+
+const server = app.listen(config.port, () => {
+  logger.info(
+    {
+      port: config.port,
+      dbPath: config.dbPath,
+      trustProxy: config.trustProxy,
+      corsOrigins: config.corsOrigins.length,
+      webhookAllowRules: config.webhookAllowedHosts.length,
+    },
+    'server listening'
+  );
+});
+
+const shutdown = createShutdownHandler({
+  server,
+  lifecycle,
+  worker: workerService,
+  webhooks: webhookService,
+  db,
+  logger,
+  exit: (code) => process.exit(code),
+  timeoutMs: config.shutdownTimeoutMs,
+});
+
+process.on('SIGINT', () => void shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));

@@ -4,6 +4,7 @@ import { QueueRepository } from '../repositories/queue.repository.js';
 import { WebhookService } from './webhook.service.js';
 import { Job } from '../../../shared/types.js';
 import { computeBackoffSeconds, shouldDeadLetter, simulatedFailureMessage } from '../../../shared/queue-logic.js';
+import { rootLogger, type Logger } from '../lib/logger.js';
 
 export interface WorkerOptions {
   workerId?: string;
@@ -18,6 +19,7 @@ export interface WorkerOptions {
    * built-in simulated one, which only fabricates a result.
    */
   handlers?: Record<string, JobHandler>;
+  logger?: Logger;
 }
 
 export type JobHandler = (job: Job) => Promise<Record<string, unknown>> | Record<string, unknown>;
@@ -25,6 +27,8 @@ export type JobHandler = (job: Job) => Promise<Record<string, unknown>> | Record
 export class WorkerService {
   private isRunning = false;
   private timer: NodeJS.Timeout | null = null;
+  private polling: Promise<unknown> = Promise.resolve();
+  private readonly logger: Logger;
   public readonly workerId: string;
   private readonly batchSize: number;
   private readonly handlerDelayMs: number;
@@ -42,6 +46,7 @@ export class WorkerService {
     this.handlerDelayMs = options.handlerDelayMs ?? 150;
     this.random = options.random ?? Math.random;
     this.handlers = options.handlers ?? {};
+    this.logger = (options.logger ?? rootLogger).child({ component: 'worker', workerId: this.workerId });
   }
 
   start(intervalMs = 800): void {
@@ -50,10 +55,12 @@ export class WorkerService {
 
     const loop = async () => {
       if (!this.isRunning) return;
+      const run = this.pollOnce();
+      this.polling = run.catch(() => undefined);
       try {
-        await this.pollOnce();
+        await run;
       } catch (err) {
-        console.error(`[Worker ${this.workerId}] Polling loop error:`, err);
+        this.logger.error({ err }, 'polling loop error');
       } finally {
         if (this.isRunning) {
           this.timer = setTimeout(loop, intervalMs);
@@ -70,6 +77,11 @@ export class WorkerService {
       clearTimeout(this.timer);
       this.timer = null;
     }
+  }
+
+  /** Resolves once the poll that is running now, if any, has finished. Call after stop() before closing the database. */
+  async drain(): Promise<void> {
+    await this.polling;
   }
 
   isActive(): boolean {

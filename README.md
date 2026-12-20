@@ -96,6 +96,17 @@ Server (`server/.env.example`; the server reads the process environment, so expo
 | `LEASE_SECONDS` | `60` | How long a worker may hold a job before another poll recovers it |
 | `WORKER_POLL_MS` | `1000` | Milliseconds between worker polls |
 | `WORKER_BATCH_SIZE` | `5` | Most jobs one poll may reserve across all queues |
+| `LOG_LEVEL` | `info` (`silent` under `NODE_ENV=test`) | One of `fatal`, `error`, `warn`, `info`, `debug`, `trace`, `silent`. Logs are JSON lines on stdout |
+| `TRUST_PROXY` | unset | How many reverse proxies sit in front of the server (a whole number, 1 to 10). Unset means the server is reached directly and `X-Forwarded-For` is ignored; it is never set to "trust everything" |
+| `CORS_ORIGINS` | unset | Comma separated browser origins (for example `https://app.example.com`) allowed to call the API from another site. Unset turns CORS off. `*` and `null` are refused |
+| `RATE_LIMIT_ENQUEUE_PER_MINUTE` | `600` | `POST /api/jobs` per client address |
+| `RATE_LIMIT_REPLAY_PER_MINUTE` | `60` | `POST /api/jobs/:id/retry` per client address |
+| `RATE_LIMIT_WEBHOOK_PER_MINUTE` | `30` | Webhook test sends and subscription creation per client address |
+| `RATE_LIMIT_QUERY_PER_MINUTE` | `120` | Job search (`GET /api/jobs?search=`) and the queue profile per client address |
+| `WEBHOOK_ALLOWED_HOSTS` | unset | Private destinations webhooks may reach: comma separated host names, IP addresses or CIDR ranges, for example `localhost,10.0.0.0/8` |
+| `SHUTDOWN_TIMEOUT_MS` | `10000` | How long a shutdown may take before the process exits anyway |
+
+A bad value stops the server at start with a message that names the variable.
 
 Client (`client/.env.example`, development only):
 
@@ -146,7 +157,8 @@ server/src/
   repositories/         SQL for queues, jobs, attempts, webhooks
   services/             queue, worker, webhook and metrics logic
   controllers/ routes/  HTTP layer
-  lib/                  input validation, errors, repo path lookup
+  lib/                  config, input validation, problem+json, logger, address rules for webhook targets, shutdown
+  middleware/           security headers, body limits, request log, rate limits, error handler
 server/test/            API, worker, lease, webhook, shared-logic and static-serving tests
 client/src/
   components/           header, telemetry bar, queue tabs, jobs table, event log, enqueue form, dead letters,
@@ -161,21 +173,26 @@ client/src/
 
 ## API reference
 
-All responses are JSON: `{ "success": true, "data": ... }` or `{ "success": false, "error": "..." }`. Invalid input returns 400, unknown ids 404, a replay of a job that is not dead-lettered 409.
+Successful responses are `{ "success": true, "data": ... }`. Errors are `application/problem+json` (RFC 9457): `type`, `title`, `status`, `detail` and `instance` (the request id as `urn:flowqueue:request:<id>`), plus the earlier `success: false` and `error` fields. A server error never carries a stack trace, SQL or a file path in the body; the details are in the log. Invalid input returns 400, unknown ids 404, a replay of a job that is not dead-lettered 409, a body that is not JSON 415, a body over 256 KB 413, and a client over a rate limit 429 with `Retry-After`.
+
+Every response carries an `X-Request-Id`; a valid one sent in the request (letters, digits, `.`, `_`, `-`, up to 64 characters) is kept and anything else is replaced. API responses are `Cache-Control: no-store`, and the server sends HSTS, `X-Content-Type-Options: nosniff`, a strict `Referrer-Policy`, a `Permissions-Policy` that turns off camera, microphone and geolocation, `Cross-Origin-Opener-Policy: same-origin` and, for the dashboard page, a Content-Security-Policy with no inline script.
 
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/health` | Service status and uptime |
+| `GET` | `/livez` | Liveness: answers 200 while the process runs, and touches nothing else |
+| `GET` | `/readyz` | Readiness: 200 when the database answers, 503 when it does not and while the server is shutting down |
 | `GET` | `/api/metrics` | Queued, running, completed today, failed attempts today, dead letters, average run time, jobs completed per minute over the last 10 minutes. "Today" starts at 00:00 UTC |
 | `GET` | `/api/queues` | Queues with `active_jobs`, `queued_jobs` and `dlq_jobs` |
 | `GET` | `/api/queues/:id/profile` | What the queue did over the last `window_minutes` (5 to 1440, default 60): `jobs_created`, `jobs_per_minute` (four decimals), `busiest_minute_jobs` and `busiest_minute_start` (the minute, counted back from now, with the most jobs created; `null` start when none were), `arrivals_per_minute` (jobs created in each minute of the window, oldest first, `window_minutes` entries) and `measured_at` (the end of the window), `finished_runs`, `failed_runs`, `failed_run_share` and `avg_run_ms` (the last two are `null` when no run finished) |
-| `PATCH` | `/api/queues/:id` | Body with any of `is_paused` (boolean), `concurrency` (1 to 100), `max_retries` (1 to 20) |
-| `POST` | `/api/jobs` | Enqueue. Body: `queue_name`, `name`, optional `payload` (object), `priority`, `delay_seconds` (0 to 604800), `idempotency_key`, `max_retries` (1 to 20). 201 when created, 200 with `meta.idempotent_duplicate: true` when the key exists |
+| `GET` | `/api/queues/:id` | One queue, with a strong `ETag` |
+| `PATCH` | `/api/queues/:id` | Body with any of `is_paused` (boolean), `concurrency` (1 to 100), `max_retries` (1 to 20). Answers with the new `ETag`. Send `If-Match` with the tag you read to refuse the change (412) when someone else changed the queue since; without `If-Match` the change is applied as before |
+| `POST` | `/api/jobs` | Enqueue. Body: `queue_name`, `name`, optional `payload` (object, up to 10 levels and 5,000 values), `priority`, `delay_seconds` (0 to 604800), `idempotency_key`, `max_retries` (1 to 20). Fields not listed are refused. The key can also be sent as an `Idempotency-Key` header. 201 when created, 200 with `meta.idempotent_duplicate: true` when the key exists. A key sent in the header and then reused for a different request is refused with 422 |
 | `GET` | `/api/jobs` | Query: `queue_id`, `status` (`queued`, `processing`, `completed`, `dlq`), `priority`, `search` (name, payload or id), `limit` (1 to 200, default 50), and either `offset` or `cursor` (the `meta.next_cursor` of the previous page). Newest first. `meta.total` counts all matches, `meta.offset` is the position of the first row, `meta.next_cursor` is null on the last page. A cursor page stays on the same jobs while new ones arrive |
 | `GET` | `/api/jobs/:id` | One job with `attempts_list` |
 | `POST` | `/api/jobs/:id/retry` | Replay a dead-lettered job with one more run |
 | `GET` | `/api/webhooks/subscriptions` | Subscriptions; the secret is masked |
-| `POST` | `/api/webhooks/subscriptions` | Body: `name`, `url` (http or https), `secret`, `events` (non-empty list) |
+| `POST` | `/api/webhooks/subscriptions` | Body: `name`, `url` (http or https, no user name or password, not a private, loopback or link-local address unless `WEBHOOK_ALLOWED_HOSTS` lists it), `secret`, `events` (1 to 50 names). The secret comes back masked as `********`, also in this answer |
 | `GET` | `/api/webhooks/deliveries` | The 50 most recent deliveries |
 | `POST` | `/api/webhooks/test` | Send one signed delivery now. Body: `subscription_id`, optional `event`, `payload` |
 | `POST` | `/api/webhooks/test-receiver` | Sample endpoint that echoes the event and signature it receives; it does not verify them |
@@ -198,7 +215,7 @@ npm test
 
 The client suite includes automated accessibility checks (axe, WCAG 2 A and AA rules) for the queue tabs, the jobs table, the dead letters, webhooks, enqueue and planner tabs, the event log, the job inspector, the workspace bar, the import dialogs and the history console with its planner. jsdom cannot compute colors, so color contrast is checked outside it, from computed values in a real browser.
 
-CI runs lint, tests, `build` and `build:pages` on Node 22 and 24, then builds the Docker image and checks that the container answers `/api/health` and serves the dashboard.
+CI runs lint, tests, `build` and `build:pages` on Node 22 and 24, then builds the Docker image and checks that the container answers `/api/health`, `/livez` and `/readyz`, sends a Content-Security-Policy and serves the dashboard.
 
 ## Deployment
 
@@ -208,7 +225,7 @@ CI runs lint, tests, `build` and `build:pages` on Node 22 and 24, then builds th
 docker compose up --build
 ```
 
-The image builds the server and the dashboard, runs as the unprivileged `node` user, and serves both on http://localhost:4000. The SQLite file is `/app/data/flowqueue.db` on the `flowqueue-data` volume. The Dockerfile was written against the build output layout (`server/dist/server/src/index.js`); the CI docker job starts the image and requests both the API and the dashboard.
+The image builds the server and the dashboard, runs as the unprivileged `node` user, and serves both on http://localhost:4000. Its health check calls `/livez`. On SIGTERM or SIGINT the server reports not ready, stops taking requests, lets running jobs and webhook deliveries finish, closes the database and exits, and exits anyway after `SHUTDOWN_TIMEOUT_MS`. The SQLite file is `/app/data/flowqueue.db` on the `flowqueue-data` volume. The Dockerfile was written against the build output layout (`server/dist/server/src/index.js`); the CI docker job starts the image and requests both the API and the dashboard.
 
 ### GitHub Pages
 
@@ -216,14 +233,14 @@ The image builds the server and the dashboard, runs as the unprivileged `node` u
 
 ## Design notes and limitations
 
-- **No authentication.** Anyone who can reach the API can enqueue, pause queues, replay jobs and read payloads. Webhook secrets are never returned, but subscription URLs are only checked for http or https, so the server will post to any address it can reach, including internal ones. Keep it on a private network or behind your own gateway.
+- **No authentication.** Anyone who can reach the API can enqueue, pause queues, replay jobs and read payloads. Webhook secrets are never returned or logged. Webhook URLs are checked when a subscription is created and again before every delivery: private, loopback, link-local, multicast and reserved addresses are refused (including IPv6 forms that carry an IPv4 address), the name is resolved at connect time and every address it resolves to is checked, redirects are not followed, a request times out after 6 seconds and only the first 16 KB of a reply is read. `WEBHOOK_ALLOWED_HOSTS` opens specific private targets on purpose; the seeded sample subscription points at `localhost`, so it is refused until `localhost` is listed (`docker-compose.yml` lists it). The rate limits are per client address and kept in memory, so they reset on restart. Keep the server on a private network or behind your own gateway.
 - **Handlers are simulated unless you register real ones.** The built-in handler waits 150 ms and returns a made-up result chosen from the job name (`email`, `invoice`/`charge`, `report`); it fails on purpose when the payload has `should_fail: true` or `simulate_error: true`. Real handlers are registered in code through the `handlers` option of `WorkerService`; there is no plugin loading and no way to configure handlers over the API.
 - **`max_retries` counts runs.** A job with `max_retries: 3` runs at most three times.
 - **Webhooks are sent once.** A failed delivery is logged (status 504 for network errors and 6 s timeouts) and not retried. Replays of a captured request are possible because the signature has no timestamp.
 - **Leases have no heartbeat.** A handler that runs longer than `LEASE_SECONDS` can be started again elsewhere, and its late result is discarded. Lease recovery does not send webhook events. Jobs that were `processing` before the lock columns existed are not recovered automatically.
 - **One SQLite file.** Several processes can share the file on one host (the capacity tests cover two connections), but not over a network file system. Every state change is a disk write; throughput has not been measured.
 - **Queues come from the sample data.** There is no endpoint or screen to create or delete queues, and subscriptions can only be added through the API.
-- **Idempotency keys are global and permanent.** A repeated key returns the first job even if the payload differs, across all queues.
+- **Idempotency keys are global and permanent.** A repeated key returns the first job across all queues. Sent in the body, it does so even if the payload differs. Sent in the `Idempotency-Key` header, a repeat with a different request is refused with 422. There is no 409 for a request still in flight: enqueueing is one synchronous write, so a second request with the same key always sees the first one finished.
 - **The dashboard polls every 3 seconds** and shows 50 matching jobs at a time in a frame that scrolls on its own, with Newer and Older buttons for the rest. The buttons page with the API's `created_at` cursor, so an open older page keeps its rows while new jobs arrive and only its range moves ("53 to 102" after two arrivals). Jobs that leave the filters, such as a queued job completing under a Queued filter, still drop out of an open page. Going back to the newest page shows the latest jobs, so any jobs between that page and the older page left open are reached again with Older.
 - **`node:sqlite` is experimental** in Node 22 and 24 and prints a warning.
 - **Demo mode** simulates the worker in the page. Webhook deliveries are generated locally with real HMAC-SHA256 signatures, but no request leaves the browser.

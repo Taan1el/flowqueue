@@ -15,7 +15,7 @@ FlowQueue notifies subscriber endpoints of job state changes (`job.completed`, `
 2. **Verification helper**:
    `WebhookService.verifySignature` compares with `crypto.timingSafeEqual` after checking the lengths match.
 3. **Delivery log**:
-   every delivery attempt records the target subscription, HTTP status, duration, the signature header and the first 500 characters of the response in `webhook_deliveries`. A network error or a timeout (6 s) is stored as status 504 with the error text.
+   every delivery attempt records the target subscription, HTTP status, duration, the signature header and the first 500 characters of the response (read up to 16 KB) in `webhook_deliveries`. A network error, a blocked target or a timeout (6 s) is stored as status 504 with the error text.
 4. **Single attempt**:
    a job event is posted once per subscribed endpoint, in the background. A failed delivery is logged and not retried, so delivery is at most once per event.
 5. **Secrets are write-only**:
@@ -26,4 +26,4 @@ FlowQueue notifies subscriber endpoints of job state changes (`job.completed`, `
 ## Consequences
 - Receivers must verify the signature themselves with the shared secret; the signature does not include a timestamp check, so a captured request can be replayed unless the receiver tracks the envelope `id`.
 - A receiver that is down when an event happens does not get that event later. The delivery log shows what failed. Retrying deliveries is on the roadmap.
-- Subscription URLs are not restricted beyond requiring http or https, so a deployment must keep the API away from untrusted users (see the README limitations).
+- Subscription URLs must be http or https without credentials and may not point at private, loopback or link-local addresses unless `WEBHOOK_ALLOWED_HOSTS` lists the target. The check runs when a subscription is created and again on the addresses a name resolves to when the connection is made; redirects are not followed and a reply is read up to 16 KB. Blocked and failed deliveries are stored as status 504 with the reason. The API still has no authentication, so a deployment must keep it away from untrusted users (see the README limitations).

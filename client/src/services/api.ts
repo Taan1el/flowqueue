@@ -44,24 +44,49 @@ export interface JobWithAttempts extends Job {
 
 const API_BASE = '/api';
 
+// application/json and any structured suffix such as application/problem+json.
+const JSON_CONTENT_TYPE = /^application\/(?:[\w.-]+\+)?json\b/i;
+
+/**
+ * Reads an API answer. Errors arrive as application/problem+json, which carries the older
+ * success and error fields too. An answer that is not JSON at all (a proxy error page, a
+ * rate limit from in front of the server) gets a readable message instead of a parse error.
+ */
+export async function readJson<T = unknown>(res: Response): Promise<ApiResponse<T> & { meta?: any }> {
+  const type = res.headers?.get('content-type');
+  if (res.headers && !JSON_CONTENT_TYPE.test(type ?? '')) {
+    const retry = res.headers.get('retry-after');
+    throw new Error(
+      res.status === 429
+        ? `Too many requests.${retry ? ` Try again in ${retry} seconds.` : ' Try again in a moment.'}`
+        : `The server answered ${res.status || 'with an error'} and did not send JSON.`
+    );
+  }
+  const body = await res.json();
+  if (body && typeof body === 'object' && body.success === undefined && typeof body.detail === 'string') {
+    return { success: false, error: body.detail };
+  }
+  return body;
+}
+
 export const api = {
   async getMetrics(): Promise<QueueMetrics> {
     const res = await fetch(`${API_BASE}/metrics`);
-    const json: ApiResponse<QueueMetrics> = await res.json();
+    const json: ApiResponse<QueueMetrics> = await readJson(res);
     if (!json.success || !json.data) throw new Error(json.error || 'Failed to fetch metrics');
     return json.data;
   },
 
   async getQueues(): Promise<QueueWithStats[]> {
     const res = await fetch(`${API_BASE}/queues`);
-    const json: ApiResponse<QueueWithStats[]> = await res.json();
+    const json: ApiResponse<QueueWithStats[]> = await readJson(res);
     if (!json.success || !json.data) throw new Error(json.error || 'Failed to fetch queues');
     return json.data;
   },
 
   async getQueueProfile(id: string, windowMinutes = 60): Promise<QueueProfile> {
     const res = await fetch(`${API_BASE}/queues/${encodeURIComponent(id)}/profile?window_minutes=${windowMinutes}`);
-    const json: ApiResponse<QueueProfile> = await res.json();
+    const json: ApiResponse<QueueProfile> = await readJson(res);
     if (!json.success || !json.data) throw new Error(json.error || 'Failed to fetch the queue profile');
     return json.data;
   },
@@ -72,7 +97,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updates),
     });
-    const json: ApiResponse<Queue> = await res.json();
+    const json: ApiResponse<Queue> = await readJson(res);
     if (!json.success || !json.data) throw new Error(json.error || 'Failed to update queue');
     return json.data;
   },
@@ -97,7 +122,7 @@ export const api = {
     if (params?.cursor) searchParams.set('cursor', params.cursor);
 
     const res = await fetch(`${API_BASE}/jobs?${searchParams.toString()}`);
-    const json: ApiResponse<Job[]> & { meta?: { total: number; offset: number; next_cursor: string | null } } = await res.json();
+    const json: ApiResponse<Job[]> & { meta?: { total: number; offset: number; next_cursor: string | null } } = await readJson(res);
     if (!json.success || !json.data) throw new Error(json.error || 'Failed to fetch jobs');
     return {
       jobs: json.data,
@@ -109,7 +134,7 @@ export const api = {
 
   async getJob(id: string): Promise<JobWithAttempts> {
     const res = await fetch(`${API_BASE}/jobs/${id}`);
-    const json: ApiResponse<JobWithAttempts> = await res.json();
+    const json: ApiResponse<JobWithAttempts> = await readJson(res);
     if (!json.success || !json.data) throw new Error(json.error || 'Failed to fetch job');
     return json.data;
   },
@@ -120,28 +145,28 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(dto),
     });
-    const json: ApiResponse<Job> & { meta?: { idempotent_duplicate?: boolean } } = await res.json();
+    const json: ApiResponse<Job> & { meta?: { idempotent_duplicate?: boolean } } = await readJson(res);
     if (!json.success || !json.data) throw new Error(json.error || 'Failed to enqueue job');
     return { job: json.data, duplicate: Boolean(json.meta?.idempotent_duplicate) };
   },
 
   async retryJob(id: string): Promise<Job> {
     const res = await fetch(`${API_BASE}/jobs/${id}/retry`, { method: 'POST' });
-    const json: ApiResponse<Job> = await res.json();
+    const json: ApiResponse<Job> = await readJson(res);
     if (!json.success || !json.data) throw new Error(json.error || 'Failed to retry job');
     return json.data;
   },
 
   async getWebhookSubscriptions(): Promise<WebhookSubscription[]> {
     const res = await fetch(`${API_BASE}/webhooks/subscriptions`);
-    const json: ApiResponse<WebhookSubscription[]> = await res.json();
+    const json: ApiResponse<WebhookSubscription[]> = await readJson(res);
     if (!json.success || !json.data) throw new Error(json.error || 'Failed to fetch webhook subscriptions');
     return json.data;
   },
 
   async getWebhookDeliveries(): Promise<WebhookDelivery[]> {
     const res = await fetch(`${API_BASE}/webhooks/deliveries`);
-    const json: ApiResponse<WebhookDelivery[]> = await res.json();
+    const json: ApiResponse<WebhookDelivery[]> = await readJson(res);
     if (!json.success || !json.data) throw new Error(json.error || 'Failed to fetch webhook deliveries');
     return json.data;
   },
@@ -152,7 +177,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ subscription_id: subscriptionId, event }),
     });
-    const json: ApiResponse<WebhookDelivery> = await res.json();
+    const json: ApiResponse<WebhookDelivery> = await readJson(res);
     if (!json.success || !json.data) throw new Error(json.error || 'Failed to trigger test webhook');
     return json.data;
   },

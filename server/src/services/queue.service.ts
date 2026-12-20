@@ -3,6 +3,7 @@ import { JobRepository, ListJobsFilter } from '../repositories/job.repository.js
 import { EnqueueJobDto, Job, JobPriority, QueueProfile, UpdateQueueDto } from '../../../shared/types.js';
 import { computeQueueProfile, PROFILE_WINDOW } from '../../../shared/queue-logic.js';
 import { HttpError } from '../lib/errors.js';
+import { fingerprint } from '../lib/canonical.js';
 
 export class QueueService {
   constructor(
@@ -22,11 +23,19 @@ export class QueueService {
     return computeQueueProfile(id, rows.jobs, rows.attempts, now, windowMinutes);
   }
 
+  getQueue(id: string) {
+    return this.queueRepo.getQueueById(id);
+  }
+
   updateQueue(id: string, updates: UpdateQueueDto) {
     return this.queueRepo.updateQueue(id, updates);
   }
 
-  enqueue(dto: EnqueueJobDto): { job: Job; duplicate: boolean } {
+  /**
+   * `checkPayload` is set when the key came in the Idempotency-Key header: then a repeat
+   * of the key with a different request is refused (422) instead of answered with the old job.
+   */
+  enqueue(dto: EnqueueJobDto, options: { checkPayload?: boolean } = {}): { job: Job; duplicate: boolean } {
     if (!dto.queue_name || !dto.name) {
       throw new HttpError(400, 'queue_name and name are required to enqueue a job');
     }
@@ -38,9 +47,24 @@ export class QueueService {
     }
 
     // 2. Check Idempotency Key
+    const requestFingerprint =
+      options.checkPayload && dto.idempotency_key
+        ? fingerprint({
+            queue_name: dto.queue_name,
+            name: dto.name,
+            payload: dto.payload ?? {},
+            priority: dto.priority ?? 'normal',
+            delay_seconds: dto.delay_seconds ?? 0,
+            max_retries: dto.max_retries ?? null,
+          })
+        : null;
     if (dto.idempotency_key) {
       const existing = this.jobRepo.getJobByIdempotencyKey(dto.idempotency_key);
       if (existing) {
+        const stored = requestFingerprint ? this.jobRepo.getIdempotencyFingerprint(existing.id) : null;
+        if (requestFingerprint && stored && stored !== requestFingerprint) {
+          throw new HttpError(422, 'This Idempotency-Key was already used for a different request. Use a new key for a new job.');
+        }
         return { job: existing, duplicate: true };
       }
     }
@@ -54,6 +78,7 @@ export class QueueService {
       priority,
       payload: dto.payload || {},
       idempotency_key: dto.idempotency_key,
+      idempotency_fingerprint: requestFingerprint,
       max_retries: maxRetries,
       delay_seconds: dto.delay_seconds || 0,
     });

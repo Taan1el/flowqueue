@@ -92,6 +92,8 @@ export class JobRepository {
     priority: JobPriority;
     payload: Record<string, unknown>;
     idempotency_key?: string | null;
+    /** Hash of the request that used an Idempotency-Key header, kept to spot the same key reused for a different request. */
+    idempotency_fingerprint?: string | null;
     max_retries: number;
     delay_seconds?: number;
   }): Job {
@@ -104,9 +106,9 @@ export class JobRepository {
 
     const stmt = this.db.prepare(`
       INSERT INTO jobs (
-        id, queue_id, name, priority, status, payload, idempotency_key,
+        id, queue_id, name, priority, status, payload, idempotency_key, idempotency_fingerprint,
         attempts, max_retries, run_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, 'queued', ?, ?, 0, ?, ?, ?, ?);
+      ) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?, ?);
     `);
 
     stmt.run(
@@ -116,6 +118,7 @@ export class JobRepository {
       priorityVal,
       JSON.stringify(job.payload),
       job.idempotency_key || null,
+      job.idempotency_fingerprint || null,
       job.max_retries,
       runAt,
       nowIso,
@@ -158,6 +161,14 @@ export class JobRepository {
         error: att.error,
       })),
     };
+  }
+
+  /** The request fingerprint stored with a job, or null when it was created without one. */
+  getIdempotencyFingerprint(jobId: string): string | null {
+    const row = this.db.prepare('SELECT idempotency_fingerprint FROM jobs WHERE id = ?;').get(jobId) as
+      | { idempotency_fingerprint: string | null }
+      | undefined;
+    return row?.idempotency_fingerprint ?? null;
   }
 
   getJobByIdempotencyKey(key: string): Job | null {

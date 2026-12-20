@@ -10,7 +10,9 @@ export function useDialog(
   isOpen: boolean,
   dialogRef: RefObject<HTMLElement | null>,
   onClose: () => void,
-  initialFocusRef?: RefObject<HTMLElement | null>
+  initialFocusRef?: RefObject<HTMLElement | null>,
+  /** Gets focus on close when the control that opened the dialog is no longer on the page. */
+  fallbackFocusRef?: RefObject<HTMLElement | null>
 ) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -47,6 +49,7 @@ export function useDialog(
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
       if (opener?.isConnected) opener.focus();
+      else fallbackFocusRef?.current?.focus();
     };
-  }, [isOpen, dialogRef, initialFocusRef]);
+  }, [isOpen, dialogRef, initialFocusRef, fallbackFocusRef]);
 }

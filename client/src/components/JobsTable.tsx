@@ -5,6 +5,7 @@ import type { QueueWithStats } from '../services/index.js';
 import { StatusDot, STATUS_LABELS } from './StatusDot.js';
 import { formatTime, shortId } from '../utils/format.js';
 import { Breakable } from './Breakable.js';
+import { useFocusAfterRemoval } from '../utils/useFocusAfterRemoval.js';
 
 interface JobsTableProps {
   jobs: Job[];
@@ -52,6 +53,12 @@ export const JobsTable: React.FC<JobsTableProps> = ({
   onOlder,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
+  // A replayed job loses its Replay button; focus goes to that row's name, or to the table when no row is left.
+  const keepFocus = useFocusAfterRemoval(
+    jobs,
+    () => Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('.name-btn') ?? []),
+    () => scrollRef.current
+  );
   const newerRef = useRef<HTMLButtonElement>(null);
   const olderRef = useRef<HTMLButtonElement>(null);
   const lastPageMove = useRef<'newer' | 'older' | null>(null);
@@ -183,6 +190,7 @@ export const JobsTable: React.FC<JobsTableProps> = ({
                         className="btn btn-secondary btn-compact"
                         onClick={(e) => {
                           e.stopPropagation();
+                          keepFocus(jobs.indexOf(job));
                           onReplayJob(job.id);
                         }}
                         aria-label={`Replay dead letter ${job.name}`}

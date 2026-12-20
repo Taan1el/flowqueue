@@ -9,6 +9,8 @@ interface DialogProps {
   footer?: React.ReactNode;
   /** Element that gets focus when the dialog opens. Defaults to the first control. */
   initialFocusRef?: React.RefObject<HTMLElement | null>;
+  /** Gets focus on close when the control that opened the dialog has since been removed. */
+  fallbackFocusRef?: React.RefObject<HTMLElement | null>;
   wide?: boolean;
 }
 
@@ -17,10 +19,10 @@ interface DialogProps {
  * dialogs, with focus moved in, Tab kept inside, Escape to close and focus
  * returned to the opener (see useDialog).
  */
-export const Dialog: React.FC<DialogProps> = ({ title, onClose, children, footer, initialFocusRef, wide }) => {
+export const Dialog: React.FC<DialogProps> = ({ title, onClose, children, footer, initialFocusRef, fallbackFocusRef, wide }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  useDialog(true, dialogRef, onClose, initialFocusRef);
+  useDialog(true, dialogRef, onClose, initialFocusRef, fallbackFocusRef);
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -54,6 +56,7 @@ interface ConfirmDialogProps {
   /** Hide the confirm button when the action is not possible, leaving only the explanation. */
   blocked?: boolean;
   busy?: boolean;
+  fallbackFocusRef?: React.RefObject<HTMLElement | null>;
   onConfirm: () => void;
   onClose: () => void;
   children: React.ReactNode;
@@ -65,6 +68,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   cancelLabel = 'Cancel',
   blocked,
   busy,
+  fallbackFocusRef,
   onConfirm,
   onClose,
   children,
@@ -72,6 +76,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   <Dialog
     title={title}
     onClose={onClose}
+    fallbackFocusRef={fallbackFocusRef}
     footer={
       <>
         <button type="button" className="btn btn-secondary" onClick={onClose}>

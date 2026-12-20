@@ -54,6 +54,8 @@ export const JobInspector: React.FC<JobInspectorProps> = ({ jobId, onClose, onJo
   useEffect(() => {
     if (!jobId) return;
     const opener = document.activeElement as HTMLElement | null;
+    // If the opener has gone by the time the drawer closes (a replayed job leaves its list), focus goes to its panel.
+    const home = opener?.closest<HTMLElement>('[role="tabpanel"]') ?? null;
     closeRef.current?.focus();
 
     const onKey = (e: KeyboardEvent) => {
@@ -77,7 +79,8 @@ export const JobInspector: React.FC<JobInspectorProps> = ({ jobId, onClose, onJo
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
-      opener?.focus?.();
+      if (opener?.isConnected) opener.focus();
+      else (home?.isConnected ? home : document.getElementById('jobs-heading'))?.focus();
     };
   }, [jobId]);
 

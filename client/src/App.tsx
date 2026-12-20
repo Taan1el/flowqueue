@@ -232,7 +232,7 @@ export const App: React.FC = () => {
 
         <div className="work">
           <section aria-labelledby="jobs-heading">
-            <h2 className="rule-title" id="jobs-heading">
+            <h2 className="rule-title" id="jobs-heading" tabIndex={-1}>
               Jobs
             </h2>
             <p className="section-note">
@@ -284,7 +284,7 @@ export const App: React.FC = () => {
                 </button>
               ))}
             </div>
-            <div role="tabpanel" id={`panel-${panel}`} aria-labelledby={`tab-${panel}`} className="tabpanel">
+            <div role="tabpanel" id={`panel-${panel}`} aria-labelledby={`tab-${panel}`} className="tabpanel" tabIndex={-1}>
               {panel === 'dead' && (
                 <>
                   <p className="section-note">Jobs that used all of their attempts. Replaying one grants a single extra run.</p>

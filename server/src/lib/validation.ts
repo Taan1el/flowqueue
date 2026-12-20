@@ -13,6 +13,15 @@ export const LIMITS = {
   maxListLimit: 200,
   maxNameLength: 200,
   maxKeyLength: 200,
+  maxIdLength: 100,
+  maxSearchLength: 200,
+  maxEvents: 50,
+  maxEventLength: 100,
+  maxUrlLength: 2000,
+  maxSecretLength: 500,
+  // Job payloads are free-form JSON; these keep one request from being a parser or memory trap.
+  maxPayloadDepth: 10,
+  maxPayloadNodes: 5000,
 };
 
 function bad(message: string): never {
@@ -21,6 +30,39 @@ function bad(message: string): never {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Rejects fields the route does not take, instead of dropping them without a word. */
+function onlyFields(source: Record<string, unknown>, allowed: readonly string[], where: string): void {
+  for (const key of Object.keys(source)) {
+    if (!allowed.includes(key)) bad(`Unknown ${where} ${JSON.stringify(key.slice(0, 50))}`);
+  }
+}
+
+/** Query strings of routes that take no (or a fixed set of) parameters. */
+export function expectQuery(query: Record<string, unknown>, allowed: readonly string[] = []): void {
+  onlyFields(query, allowed, 'query parameter');
+}
+
+/** A path id: the ids this server makes are UUIDs, so a short plain-text allowlist is enough. */
+export function parseId(value: unknown, field = 'id'): string {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9._:-]+$/.test(value) || value.length > LIMITS.maxIdLength) {
+    bad(`${field} is not a valid id`);
+  }
+  return value;
+}
+
+/** Depth and size limits for free-form JSON. */
+function checkJsonShape(value: unknown, field: string): void {
+  let nodes = 0;
+  const walk = (item: unknown, depth: number): void => {
+    nodes += 1;
+    if (nodes > LIMITS.maxPayloadNodes) bad(`${field} has too many values (limit ${LIMITS.maxPayloadNodes})`);
+    if (depth > LIMITS.maxPayloadDepth) bad(`${field} is nested too deeply (limit ${LIMITS.maxPayloadDepth} levels)`);
+    if (Array.isArray(item)) item.forEach((entry) => walk(entry, depth + 1));
+    else if (typeof item === 'object' && item !== null) Object.values(item).forEach((entry) => walk(entry, depth + 1));
+  };
+  walk(value, 1);
 }
 
 function integerInRange(value: unknown, field: string, min: number, max: number): number {
@@ -37,14 +79,18 @@ function nonEmptyString(value: unknown, field: string, maxLength: number): strin
   return value;
 }
 
+const ENQUEUE_FIELDS = ['queue_name', 'name', 'payload', 'priority', 'delay_seconds', 'max_retries', 'idempotency_key'] as const;
+
 export function parseEnqueueBody(body: unknown): EnqueueJobDto {
   if (!isPlainObject(body)) bad('Request body must be a JSON object');
+  onlyFields(body, ENQUEUE_FIELDS, 'field');
   const queue_name = nonEmptyString(body.queue_name, 'queue_name', LIMITS.maxNameLength);
   const name = nonEmptyString(body.name, 'name', LIMITS.maxNameLength);
 
   let payload: Record<string, unknown> = {};
   if (body.payload !== undefined && body.payload !== null) {
     if (!isPlainObject(body.payload)) bad('payload must be a JSON object');
+    checkJsonShape(body.payload, 'payload');
     payload = body.payload;
   }
 
@@ -66,8 +112,22 @@ export function parseEnqueueBody(body: unknown): EnqueueJobDto {
   return dto;
 }
 
+/** Reads the Idempotency-Key request header. A quoted value (the structured-header form) and a bare one both work. */
+export function parseIdempotencyKeyHeader(value: string | string[] | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  if (Array.isArray(value)) bad('Send the Idempotency-Key header once');
+  let key = value.trim();
+  if (key.length >= 2 && key.startsWith('"') && key.endsWith('"')) key = key.slice(1, -1);
+  if (key === '') bad('Idempotency-Key must not be empty');
+  if (key.includes(',')) bad('Send the Idempotency-Key header once');
+  if (key.length > LIMITS.maxKeyLength) bad(`Idempotency-Key must be at most ${LIMITS.maxKeyLength} characters`);
+  if (!/^[\x21\x23-\x7e]+$/.test(key)) bad('Idempotency-Key must use printable characters without spaces or quotes');
+  return key;
+}
+
 export function parseQueueUpdate(body: unknown): UpdateQueueDto {
   if (!isPlainObject(body)) bad('Request body must be a JSON object');
+  onlyFields(body, ['is_paused', 'concurrency', 'max_retries'], 'field');
   const update: UpdateQueueDto = {};
   if (body.is_paused !== undefined) {
     if (typeof body.is_paused !== 'boolean') bad('is_paused must be true or false');
@@ -101,6 +161,7 @@ function single(value: unknown, field: string): string | undefined {
 }
 
 export function parseJobListQuery(query: Record<string, unknown>): JobListQuery {
+  expectQuery(query, ['queue_id', 'status', 'priority', 'search', 'limit', 'offset', 'cursor']);
   const status = single(query.status, 'status');
   if (status !== undefined && !STATUSES.includes(status as JobStatus)) bad(`status must be one of ${STATUSES.join(', ')}`);
   const priority = single(query.priority, 'priority');
@@ -112,22 +173,31 @@ export function parseJobListQuery(query: Record<string, unknown>): JobListQuery 
   const cursorRaw = single(query.cursor, 'cursor');
   if (cursorRaw !== undefined && offsetRaw !== undefined) bad(CURSOR_WITH_OFFSET_MESSAGE);
   const cursor = cursorRaw === undefined ? undefined : decodeJobCursor(cursorRaw) ?? bad(INVALID_CURSOR_MESSAGE);
+  const queueId = single(query.queue_id, 'queue_id');
+  if (queueId !== undefined) parseId(queueId, 'queue_id');
+  const search = single(query.search, 'search');
+  if (search !== undefined && search.length > LIMITS.maxSearchLength) bad(`search must be at most ${LIMITS.maxSearchLength} characters`);
   return {
-    queue_id: single(query.queue_id, 'queue_id'),
+    queue_id: queueId,
     status: status as JobStatus | undefined,
     priority: priority as JobPriority | undefined,
-    search: single(query.search, 'search'),
+    search,
     limit: limitRaw === undefined ? 50 : integerInRange(limitRaw, 'limit', 1, LIMITS.maxListLimit),
     offset: offsetRaw === undefined ? 0 : integerInRange(offsetRaw, 'offset', 0, Number.MAX_SAFE_INTEGER),
     cursor,
   };
 }
 
-export function parseSubscriptionBody(body: unknown): { name: string; url: string; secret: string; events: string[] } {
+/** `urlProblem` is the webhook service's check against private destinations; it returns a reason or null. */
+export function parseSubscriptionBody(
+  body: unknown,
+  urlProblem: (url: string) => string | null = () => null
+): { name: string; url: string; secret: string; events: string[] } {
   if (!isPlainObject(body)) bad('Request body must be a JSON object');
+  onlyFields(body, ['name', 'url', 'secret', 'events'], 'field');
   const name = nonEmptyString(body.name, 'name', LIMITS.maxNameLength);
-  const secret = nonEmptyString(body.secret, 'secret', 500);
-  const url = nonEmptyString(body.url, 'url', 2000);
+  const secret = nonEmptyString(body.secret, 'secret', LIMITS.maxSecretLength);
+  const url = nonEmptyString(body.url, 'url', LIMITS.maxUrlLength);
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -135,18 +205,49 @@ export function parseSubscriptionBody(body: unknown): { name: string; url: strin
     bad('url must be a valid http or https URL');
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') bad('url must be a valid http or https URL');
+  const problem = urlProblem(url);
+  if (problem) {
+    bad(`url ${problem}. Ask the operator to list the host in WEBHOOK_ALLOWED_HOSTS if it is meant to be reached.`);
+  }
   if (!Array.isArray(body.events) || body.events.length === 0 || !body.events.every((e) => typeof e === 'string' && e.trim())) {
     bad('events must be a non-empty array of event names');
   }
+  if (body.events.length > LIMITS.maxEvents) bad(`events can list at most ${LIMITS.maxEvents} names`);
+  if (body.events.some((e: string) => e.length > LIMITS.maxEventLength)) bad(`event names must be at most ${LIMITS.maxEventLength} characters`);
   return { name, url, secret, events: body.events as string[] };
 }
 
-export function maskSecret(secret: string): string {
-  return secret.length <= 4 ? '****' : `${secret.slice(0, 4)}${'*'.repeat(8)}`;
+/** Body of POST /api/webhooks/test. */
+export function parseTestTriggerBody(body: unknown): { subscription_id: string; event?: string; payload?: Record<string, unknown> } {
+  if (body === undefined || body === null) bad('subscription_id is required');
+  if (!isPlainObject(body)) bad('Request body must be a JSON object');
+  onlyFields(body, ['subscription_id', 'event', 'payload'], 'field');
+  if (typeof body.subscription_id !== 'string' || !body.subscription_id) bad('subscription_id is required');
+  const subscription_id = parseId(body.subscription_id, 'subscription_id');
+  const result: { subscription_id: string; event?: string; payload?: Record<string, unknown> } = { subscription_id };
+  if (body.event !== undefined) {
+    if (typeof body.event !== 'string' || !body.event.trim()) bad('event must be a non-empty string');
+    if (body.event.length > LIMITS.maxEventLength) bad(`event must be at most ${LIMITS.maxEventLength} characters`);
+    result.event = body.event;
+  }
+  if (body.payload !== undefined && body.payload !== null) {
+    if (!isPlainObject(body.payload)) bad('payload must be a JSON object');
+    checkJsonShape(body.payload, 'payload');
+    result.payload = body.payload;
+  }
+  return result;
+}
+
+/** What the API shows in place of a signing secret. It does not depend on the secret, so no part of it leaks. */
+export const MASKED_SECRET = '********';
+
+export function maskSecret(_secret: string): string {
+  return MASKED_SECRET;
 }
 
 /** `window_minutes` query parameter for the queue profile; defaults to an hour. */
-export function parseProfileWindow(value: unknown): number {
+export function parseProfileWindow(value: unknown, query?: Record<string, unknown>): number {
+  if (query) expectQuery(query, ['window_minutes']);
   if (value === undefined || value === '') return PROFILE_WINDOW.defaultMinutes;
   return integerInRange(value, 'window_minutes', PROFILE_WINDOW.minMinutes, PROFILE_WINDOW.maxMinutes);
 }

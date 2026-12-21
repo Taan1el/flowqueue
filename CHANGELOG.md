@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [1.3.0] - 2026-12-20
+## [1.3.0] - 2026-12-21
 
 ### Added
 - `GET /livez` (the process is up) and `GET /readyz` (the database answers; 503 while the server shuts down). `/api/health` stays. The container health check now calls `/livez`.
@@ -38,6 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Responses carry HSTS, `X-Content-Type-Options`, a strict `Referrer-Policy`, a `Permissions-Policy` that turns off camera, microphone and geolocation, `Cross-Origin-Opener-Policy: same-origin` and no `X-Powered-By`; API responses are `no-store`; the dashboard page has a Content-Security-Policy with no inline script and no plugins.
 - Job enqueue, dead-letter replay, job search, the queue profile, webhook test sends and subscription creation are rate limited per client address, answering 429 with `Retry-After`.
 - CORS is off unless `CORS_ORIGINS` lists exact origins; it used to answer every origin. `TRUST_PROXY` takes a hop count and the server never trusts every forwarded address.
+- Updated the packages Express pulls in (`body-parser`, `proxy-addr`, `qs`) so `npm audit --omit=dev` reports nothing.
 - The image ignores `node_modules`, build output and env files at every level of the tree.
 
 ## [1.2.0] - 2026-12-13
